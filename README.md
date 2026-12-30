@@ -17,10 +17,20 @@ on the second), `Upscale ×2` makes a copy twice as large.
 Two films of 15 seconds, joined, are quicker than one of 30. A full caption in MAGI's own form (it begins with `# global_layer`) can be put into the scene box
 or opened with `Open text…`; it is used as it is.
 
+## Prompt Lab
+
+The second page (Ctrl+2). Write a rough idea and press Enter: a language model on this PC makes the full prompt, in the same three boxes. `Richer`, `Shorter`
+and `More cinematic` change it, or change it by hand; `Use in Films` takes it over. With a picture the prompt begins from what is in the picture, and that
+picture becomes the first one of the film. `Just talk about it first` is for thinking an idea over; `Write the prompt` then makes the prompt from the talk.
+`Add the chosen film` and `Compare the film with the prompt` say what a finished film has missed. The length of the film is the one set on the page Films.
+
+The language model and the films share the graphics card, so they wait for each other: while a film is drawn, the lab waits. The models are listed under
+`writers` in `share/settings.json`.
+
 ## Files
 
 - `films/`: the finished films, each with a small picture and its settings.
 - `data/`: the list of films to be made, with a log for each stage, and the last settings of the window.
 - `share/settings.json`: where the model files are. `turn` is a program that waits until the graphics card is free; without it films start at once.
-- `src/`: the source. `build.cmd`, then `install.py`. `AIR` is a link to an AIR checkout. `src/tests/drive.py` works the window for tests.
+- `src/`: the source. `build.cmd` makes the window, `build-gpu.cmd SOURCE NAME` a program that uses the card, `install.py` puts the window in place. `AIR` is a link to an AIR checkout. `src/tests/drive.py` works the window for tests.
 - `engine/`: the program that draws (AIR, `models/magi2`), the upscaler (`models/kandinsky6`), ffmpeg.

@@ -1,0 +1,350 @@
+// The page Prompt Lab: the talk in the middle, the prompt on the right. The language model answers in a process of its own
+// (writer.ai); main.ai starts that process when a question waits, because only the window's task scope can hold it.
+module magi_air.lab_page
+import "../AIR/toolkits/desktop/ui.ai" as desk
+import std.codec as codec
+import std.files as files
+import std.json as json
+import std.path as path
+import std.process as proc
+import std.text as text
+import std.time as clock
+import "film.ai" as film_of
+import "lab.ai" as lab
+import "places.ai" as places_of
+
+pub type State = struct {
+  draft: lab.Draft, turns: array<lab.Turn>, pictures: array<string>, typed: string, talk: bool, task: u64, model: u64,
+  question: string,  // the encoded question that waits for its answer; empty when nothing is asked
+  shown: string, fills: bool, since: u64, stopping: bool,
+  folder: string, folder_model: u64
+}
+
+pub fn create(places: ref<places_of.Places>) -> State effects {alloc, fs.read} {
+  State {draft: lab.load(str.view(draft_file(places))), turns: array.new(), pictures: array.new(), typed: string.new(), talk: false, task: 0, model: 0,
+    question: string.new(), shown: string.new(), fills: false, since: 0, stopping: false, folder: string.new(), folder_model: 0}
+}
+
+fn draft_file(places: ref<places_of.Places>) -> string effects {alloc} { path.join(str.view(struct.borrow(places, field=root)), "data/lab.json") }
+pub fn keep(state: ref<State>, places: ref<places_of.Places>) -> unit effects {alloc, fs.write} { let kept: bool = lab.save(str.view(draft_file(places)), struct.borrow(state, field=draft)) }
+
+/// One value of the language model with this number in share/settings.json; empty when there is none.
+pub fn writer(places: ref<places_of.Places>, at: u64, name: str) -> string effects {alloc} {
+  let d: ref<json.Document> = struct.borrow(places, field=settings)
+  match json.get(d, 0, "writers") {
+    some(list) => match json.at(d, list, at) {
+      some(item) => match json.get(d, item, name) { some(n) => match json.as_string(d, n) { some(v) => v, none => string.new() }, none => string.new() },
+      none => string.new(),
+    },
+    none => string.new(),
+  }
+}
+
+fn write(app: ref<desk.Session>, id: str, value: str) -> unit effects {alloc, net, time} {
+  let sent: result<unit, string> = desk.set_text(app, id, str.view(text.replace(str.view(text.replace(value, "\r", "")), "\n", "\r\n")))
+}
+pub fn say(app: ref<desk.Session>, value: str) -> unit effects {alloc, net, time} { write(app, "lab_status", value) }
+
+pub fn show_draft(app: ref<desk.Session>, state: ref<State>) -> unit effects {alloc, net, time} {
+  let draft: ref<lab.Draft> = struct.borrow(state, field=draft)
+  write(app, "lab_scene", str.view(struct.borrow(draft, field=scene)))
+  write(app, "lab_moments", str.view(struct.borrow(draft, field=moments)))
+  write(app, "lab_sounds", str.view(struct.borrow(draft, field=sounds)))
+}
+
+fn show_talk(app: ref<desk.Session>, state: ref<State>) -> unit effects {alloc, net, time} {
+  var out: string = string.new()
+  let turns: ref<array<lab.Turn>> = struct.borrow(state, field=turns)
+  var i: u64 = 0
+  loop {
+    if i >= array.len(turns) { break }
+    let turn: ref<lab.Turn> = array.borrow(turns, i)
+    if i > 0 { string.append(out, "\n\n") }
+    string.append(out, if turn.person { "YOU\n" } else { "PROMPT LAB\n" })
+    string.append(out, str.view(struct.borrow(turn, field=content)))
+    i += 1
+  }
+  let asked: str = str.view(struct.borrow(state, field=shown))
+  if str.len(asked) > 0 {
+    if array.len(turns) > 0 { string.append(out, "\n\n") }
+    string.append(out, "YOU\n")
+    string.append(out, asked)
+  }
+  if str.len(str.view(out)) == 0 {
+    string.append(out, "Write a rough idea below and press Enter: who, where, what happens. The lab makes a full prompt of it, on the right.\n\nWith a picture the prompt begins from what is in it. For a talk before the writing, switch on \"Just talk about it first\".")
+  }
+  write(app, "lab_chat", str.view(out))
+}
+
+fn show_pictures(app: ref<desk.Session>, state: ref<State>) -> unit effects {alloc, net, time} {
+  let pictures: ref<array<string>> = struct.borrow(state, field=pictures)
+  var out: string = string.new()
+  var i: u64 = 0
+  loop {
+    if i >= array.len(pictures) { break }
+    if i > 0 { string.append(out, "\n") }
+    string.append(out, str.view(path.basename(str.view(array.borrow(pictures, i)))))
+    i += 1
+  }
+  let some_there: bool = array.len(pictures) > 0
+  if some_there { let sent: result<unit, string> = desk.picture(app, "lab_preview", str.view(array.borrow(pictures, 0))) }
+  let shown: result<unit, string> = desk.set_bool(app, "lab_preview", "visible", some_there)
+  if not some_there { string.append(out, "No pictures") }
+  write(app, "lab_pictures", str.view(out))
+}
+
+pub fn show(app: ref<desk.Session>, state: ref<State>, places: ref<places_of.Places>) -> unit effects {alloc, net, time} {
+  var out: codec.Writer = desk.command("items", "lab_model")
+  codec.key(out, "items")
+  codec.begin_array(out)
+  var i: u64 = 0
+  loop {
+    let name: string = writer(places, i, "name")
+    if str.len(str.view(name)) == 0 { break }
+    codec.begin_object(out)
+    codec.field_text(out, "key", str.view(string.from_int(cast.sat(i))))
+    codec.field_text(out, "label", str.view(name))
+    codec.end_object(out)
+    i += 1
+  }
+  codec.end_array(out)
+  codec.field_u64(out, "selected", 0)
+  let sent: result<unit, string> = desk.submit(app, out)
+  show_draft(app, state)
+  show_talk(app, state)
+  show_pictures(app, state)
+}
+
+pub fn change(state: ref<State>, id: str, event: ref<json.Document>) -> unit effects {alloc} {
+  let value: string = text.replace(str.view(desk.field(event, "value")), "\r", "")
+  let whole: u64 = cast.sat(desk.number(event, "value"))
+  if id == "lab_talk" { state.talk = desk.boolean(event, "value") }
+  if id == "lab_task" { state.task = whole }
+  if id == "lab_model" { state.model = whole }
+  if id == "lab_input" { struct.set(state, string.copy(str.view(value)), field=typed) }
+  let draft: ref<lab.Draft> = struct.borrow(state, field=draft)
+  if id == "lab_scene" { struct.set(draft, string.copy(str.view(value)), field=scene) }
+  if id == "lab_moments" { struct.set(draft, string.copy(str.view(value)), field=moments) }
+  if id == "lab_sounds" { struct.set(draft, string.copy(str.view(value)), field=sounds) }
+}
+
+pub fn attach(app: ref<desk.Session>, state: ref<State>, file: str) -> unit effects {alloc, net, time} {
+  if array.len(struct.borrow(state, field=pictures)) >= 8 { say(app, "Eight pictures are the most")
+    return () }
+  array.push(struct.borrow(state, field=pictures), string.copy(file))
+  show_pictures(app, state)
+}
+
+// Six pictures spread over a film, for the comparison with its prompt.
+fn attach_film(app: ref<desk.Session>, state: ref<State>, places: ref<places_of.Places>, film: str) -> unit effects {alloc, fs.meta, fs.read, net, process, time} {
+  if str.len(film) == 0 { say(app, "Choose a film on the page Films first")
+    return () }
+  let films: string = string.copy(str.view(struct.borrow(places, field=films)))
+  let base: string = path.join(str.view(struct.borrow(places, field=pictures)), text.concat(film, "-look"))
+  let seconds: u64 = match film_of.load(str.view(film_of.within(str.view(films), film, ".json"))) { some(v) => v.seconds, none => 15 }
+  let rate: string = text.concat("fps=6/", str.view(string.from_int(cast.sat(seconds))))
+  match proc.check([places_of.setting(places, "ffmpeg"), "-nostdin", "-y", "-loglevel", "error", "-i", film_of.within(str.view(films), film, ".mp4"),
+      "-vf", text.concat(str.view(rate), ",scale=640:-2"), "-frames:v", "6", text.concat(str.view(base), "%d.png")]) {
+    ok(_) => {}, err(_) => { say(app, "The film could not be read")
+      return () } }
+  struct.set(state, array.new(), field=pictures)
+  var i: u64 = 1
+  loop {
+    if i > 6 { break }
+    let file: string = text.concat(text.concat(str.view(base), str.view(string.from_int(cast.sat(i)))), ".png")
+    if places_of.there(str.view(file)) { array.push(struct.borrow(state, field=pictures), file) }
+    i += 1
+  }
+  show_pictures(app, state)
+  say(app, "Six pictures of the film are here. Take its prompt from Films, then press Compare.")
+}
+
+/// Puts a question together and lets main.ai see that the language model is wanted.
+fn ask(app: ref<desk.Session>, state: ref<State>, button: str, seconds: u64, seed: u64) -> unit effects {alloc, net, time} {
+  if str.len(str.view(struct.borrow(state, field=question))) > 0 { say(app, "An answer is being written; wait for it or press Stop")
+    return () }
+  let typed: string = text.trim(str.view(struct.borrow(state, field=typed)))
+  let count: u64 = array.len(struct.borrow(state, field=pictures))
+  let asked: string = lab.request_of(button)
+  if button == "lab_send" and str.len(str.view(typed)) == 0 and count == 0 { say(app, "Write an idea first")
+    return () }
+  if (button == "lab_describe" or button == "lab_compare") and count == 0 { say(app, "Add a picture first")
+    return () }
+  let changes: bool = button == "lab_expand" or button == "lab_shorten" or button == "lab_cinematic"
+  if changes and str.len(str.view(lab.write(struct.borrow(state, field=draft)))) == 0 { say(app, "There is no prompt on the right yet")
+    return () }
+  let talking: bool = button == "lab_describe" or button == "lab_compare" or (button == "lab_send" and state.talk)
+  let fills: bool = not talking and (button != "lab_send" or state.task == 0)
+  var system: string = lab.talk_system()
+  if fills { system = lab.film_system(seconds, count) }
+  else { if not talking { system = if state.task == 1 { lab.ideas_system() } else { lab.story_system(seconds) } } }
+  var turns: array<lab.Turn> = array.new()
+  let held: ref<array<lab.Turn>> = struct.borrow(state, field=turns)
+  // The last twelve turns are enough of a talk to remember.
+  var i: u64 = if array.len(held) > 12 { array.len(held) - 12 } else { 0 }
+  loop {
+    if i >= array.len(held) { break }
+    let turn: ref<lab.Turn> = array.borrow(held, i)
+    array.push(turns, lab.Turn {person: turn.person, content: string.copy(str.view(struct.borrow(turn, field=content)))})
+    i += 1
+  }
+  var pictures: array<string> = array.new()
+  i = 0
+  loop {
+    if i >= count { break }
+    array.push(pictures, string.copy(str.view(array.borrow(struct.borrow(state, field=pictures), i))))
+    i += 1
+  }
+  var question: lab.Question = lab.Question {system: system, turns: turns, instruction: lab.instruction(str.view(asked), str.view(typed), struct.borrow(state, field=draft)),
+    pictures: pictures, longest: if fills { 1000 } else { if talking { 600 } else { 1800 } }, warmth: 0.7, seed: seed}
+  match lab.pack(question) {
+    some(v) => { struct.set(state, v, field=question) }, none => { say(app, "The question could not be written")
+      return () } }
+  var words: string = string.copy(str.view(asked))
+  if str.len(str.view(asked)) > 0 and str.len(str.view(typed)) > 0 { string.append(words, "\n") }
+  string.append(words, str.view(typed))
+  if str.len(str.view(words)) == 0 { string.append(words, "(only the picture)") }
+  struct.set(state, words, field=shown)
+  struct.set(state, string.new(), field=typed)
+  state.fills = fills
+  state.stopping = false
+  state.since = clock.start()
+  write(app, "lab_input", "")
+  show_talk(app, state)
+}
+
+pub fn busy(state: ref<State>) -> bool effects {} { str.len(str.view(struct.borrow(state, field=question))) > 0 }
+
+/// The model gives the card back as soon as it has answered; a film is waiting for it.
+pub fn release(state: ref<State>) -> unit effects {alloc, fs.write} {
+  let folder: str = str.view(struct.borrow(state, field=folder))
+  if str.len(folder) > 0 { let sent: bool = lab.put(folder, "release", "release") }
+}
+
+/// At the end of the window: a model that still waits for the card is ended, one that holds it closes by itself.
+pub fn leave(state: ref<State>) -> unit effects {alloc, fs.meta, fs.read, fs.write, process, time} {
+  let folder: string = string.copy(str.view(struct.borrow(state, field=folder)))
+  if str.len(str.view(folder)) == 0 { return () }
+  release(state)
+  let cancelled: bool = lab.put(str.view(folder), "cancel", "cancel")
+  if not lab.there(str.view(folder), "begun") { let ended: bool = proc.stop(str.view(folder), 500) }
+}
+
+fn finish(app: ref<desk.Session>, state: ref<State>, content: str) -> unit effects {alloc, net, time} {
+  let turns: ref<array<lab.Turn>> = struct.borrow(state, field=turns)
+  array.push(turns, lab.Turn {person: true, content: string.copy(str.view(struct.borrow(state, field=shown)))})
+  array.push(turns, lab.Turn {person: false, content: text.trim(content)})
+  struct.set(state, string.new(), field=shown)
+  struct.set(state, string.new(), field=question)
+  var line: string = text.concat("Done in ", str.view(film_of.spoken(clock.elapsed_ms(state.since) / 1000)))
+  if state.fills {
+    match lab.read(content) {
+      some(draft) => { struct.set(state, draft, field=draft)
+        show_draft(app, state)
+        string.append(line, ". The prompt is on the right; change what you like, then Use in Films.") },
+      none => { string.append(line, ", but the answer has no scene and moments; the prompt on the right is unchanged") },
+    }
+  }
+  show_talk(app, state)
+  say(app, str.view(line))
+}
+
+fn give_up(app: ref<desk.Session>, state: ref<State>, reason: str) -> unit effects {alloc, net, time} {
+  // What was asked goes back into the box, so nobody has to write it again.
+  let words: string = string.copy(str.view(struct.borrow(state, field=shown)))
+  write(app, "lab_input", str.view(words))
+  struct.set(state, words, field=typed)
+  struct.set(state, string.new(), field=shown)
+  struct.set(state, string.new(), field=question)
+  show_talk(app, state)
+  say(app, reason)
+}
+
+/// Called twice a second. `running` says whether the model's process lives.
+pub fn tick(app: ref<desk.Session>, state: ref<State>, running: bool) -> unit effects {alloc, fs.meta, fs.read, fs.write, net, process, time} {
+  if not busy(state) { return () }
+  let folder: string = string.copy(str.view(struct.borrow(state, field=folder)))
+  let here: str = str.view(folder)
+  if running and str.len(here) > 0 {
+    if lab.there(here, "answer") {
+      let source: string = lab.take(here, "answer")
+      match lab.answer(str.view(source)) {
+        some(v) => { var told: lab.Answer = v
+          if told.fine and not state.stopping { finish(app, state, str.view(struct.borrow(told, field=content))) }
+          else { if state.stopping { give_up(app, state, "Stopped") } else { give_up(app, state, str.view(text.concat("No answer: ", str.view(struct.borrow(told, field=content))))) } } },
+        none => { give_up(app, state, "The answer could not be read") },
+      }
+      return ()
+    }
+    var line: string = string.copy("Waiting for the graphics card: something else is using it")
+    if lab.there(here, "begun") { line = string.copy("Loading the language model") }
+    if lab.there(here, "ready") { line = text.concat("Writing, ", str.view(film_of.spoken(clock.elapsed_ms(state.since) / 1000))) }
+    if state.stopping { line = string.copy("Stopping") }
+    say(app, str.view(line))
+  }
+}
+
+/// Main.ai has started the model's process in this folder: the question goes there.
+pub fn started(state: ref<State>, folder: str) -> unit effects {alloc, fs.write} {
+  struct.set(state, string.copy(folder), field=folder)
+  state.folder_model = state.model
+  hand_over(state)
+}
+
+fn hand_over(state: ref<State>) -> unit effects {alloc, fs.write} {
+  let folder: str = str.view(struct.borrow(state, field=folder))
+  let gone: result<unit, fs.error> = files.remove(str.view(path.join(folder, "cancel")))
+  let sent: bool = lab.put(folder, "question", str.view(struct.borrow(state, field=question)))
+}
+
+/// The process has ended. A question it has not answered is asked again, unless the process failed.
+pub fn ended(app: ref<desk.Session>, state: ref<State>, fine: bool) -> unit effects {alloc, fs.meta, fs.read, fs.write, net, process, time} {
+  if busy(state) {
+    let folder: string = string.copy(str.view(struct.borrow(state, field=folder)))
+    if lab.there(str.view(folder), "answer") { tick(app, state, true) }
+    else { if state.stopping { give_up(app, state, "Stopped") }
+    else { if not fine { give_up(app, state, "The language model's program ended early; its last words are in the folder data") } } }
+  }
+  struct.set(state, string.new(), field=folder)
+}
+
+/// A press on this page. `film` is the film chosen on the page Films.
+pub fn action(app: ref<desk.Session>, state: ref<State>, places: ref<places_of.Places>, id: str, film: str, seconds: u64, seed: u64) -> unit
+    effects {alloc, fs.meta, fs.read, fs.write, net, process, time} {
+  if id == "lab_attach" or id == "lab_preview" { let sent: result<unit, string> = desk.dialog(app, "lab_picture", "open", "Choose a picture", "", "") }
+  if id == "lab_clear" { struct.set(state, array.new(), field=pictures)
+    show_pictures(app, state) }
+  if id == "lab_film" { attach_film(app, state, places, film) }
+  if id == "lab_new" {
+    if busy(state) { say(app, "An answer is being written; press Stop first") }
+    else { struct.set(state, array.new(), field=turns)
+      show_talk(app, state)
+      say(app, "A new talk. The prompt on the right stays.") }
+  }
+  if id == "lab_stop" {
+    if busy(state) {
+      state.stopping = true
+      let folder: string = string.copy(str.view(struct.borrow(state, field=folder)))
+      if str.len(str.view(folder)) == 0 { give_up(app, state, "Stopped") }
+      else { let sent: bool = lab.put(str.view(folder), "cancel", "cancel")
+        if not lab.there(str.view(folder), "begun") { let stopped: bool = proc.stop(str.view(folder), 500) } }
+    } else { say(app, "Nothing is being written") }
+  }
+  if id == "lab_save" { let sent: result<unit, string> = desk.dialog(app, "lab_file", "save", "Save the prompt", "prompt.txt", "") }
+  let asks: bool = id == "lab_send" or id == "lab_write" or id == "lab_expand" or id == "lab_shorten" or id == "lab_cinematic" or id == "lab_describe" or id == "lab_compare"
+  if asks {
+    let before: bool = busy(state)
+    ask(app, state, id, seconds, seed)
+    if busy(state) and not before {
+      keep(state, places)
+      let running: bool = str.len(str.view(struct.borrow(state, field=folder))) > 0
+      if running and state.folder_model == state.model { hand_over(state) }
+      if running and state.folder_model != state.model { release(state) }
+    }
+  }
+}
+
+pub fn save_text(app: ref<desk.Session>, state: ref<State>, file: str) -> unit effects {alloc, fs.write, net, time} {
+  let content: string = lab.write(struct.borrow(state, field=draft))
+  if film_of.save(file, str.view(content)) { say(app, str.view(text.concat("Saved as ", file))) } else { say(app, "The file could not be written") }
+}

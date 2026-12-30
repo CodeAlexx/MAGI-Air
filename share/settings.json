@@ -12,6 +12,40 @@
   "ffprobe": "C:/MAGI-Air/engine/ffprobe.exe",
   "upscaler": "C:/MAGI-Air/engine/kandinsky6-upscale.exe",
   "upscale_model": "E:/Models/Kandinsky-6.0-VSR-distilled2steps-5s-Diffusers",
-  "runtime_folders": ["C:/Program Files (x86)/Intel/oneAPI/2026.0/bin"],
-  "turn": ["C:/Users/Alexn/AppData/Local/Programs/Python/Python313/python.exe", "C:/AIR-worktrees/_b70-tools/gpu.py", "MAGI-Air", "--first", "--minutes", "{minutes}", "--"]
+  "runtime_folders": [
+    "C:/Program Files (x86)/Intel/oneAPI/2026.0/bin"
+  ],
+  "turn": [
+    "C:/Users/Alexn/AppData/Local/Programs/Python/Python313/python.exe",
+    "C:/AIR-worktrees/_b70-tools/gpu.py",
+    "MAGI-Air",
+    "--first",
+    "--minutes",
+    "{minutes}",
+    "--"
+  ],
+  "writer": "C:/MAGI-Air/engine/magi-writer.exe",
+  "writer_manifests": "C:/MAGI-Air/share/writer-manifests",
+  "writers": [
+    {
+      "name": "Qwen3-VL 8B (quick)",
+      "size": "8b",
+      "folder": "C:/Models/Qwen3-VL-8B-Instruct"
+    },
+    {
+      "name": "Qwen3-VL 8B, unfiltered",
+      "size": "8b",
+      "folder": "C:/Models/Qwen3-VL-8B-Abliterated-Caption-it"
+    },
+    {
+      "name": "Qwen3-VL 32B (best, slow)",
+      "size": "32b",
+      "folder": "E:/Models/Qwen3-VL-32B-Instruct-row-i8"
+    },
+    {
+      "name": "Qwen3-VL 4B (small)",
+      "size": "4b",
+      "folder": "C:/Models/Qwen3-VL-4B-Instruct"
+    }
+  ]
 }

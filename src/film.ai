@@ -33,7 +33,9 @@ pub fn most_cells() -> u64 effects {} { 171000 }
 pub fn step_seconds(film: ref<Film>) -> u64 effects {} {
   let n: f64 = cast.float(cells(film))
   let whole: f64 = 26.0 + 0.00079 * n + 0.00000001714 * n * n
-  cast.sat(if eight_bits(film) or film.seconds < 15 { whole } else { whole * 1.2 })
+  let drawn: f64 = if eight_bits(film) or film.seconds < 15 { whole } else { whole * 1.2 }
+  // Below this the time goes into reading the model's layers, however small the film is.
+  cast.sat(if drawn < 58.0 { 58.0 } else { drawn })
 }
 
 pub fn estimate(film: ref<Film>) -> u64 effects {} { step_seconds(film) * film.steps + 140 }
@@ -105,7 +107,12 @@ pub fn title(film: ref<Film>) -> string effects {alloc} {
   var rows: array<string> = text.lines(str.view(source))
   var out: string = string.copy(str.view(struct.borrow(film, field=remark)))
   if str.len(str.view(out)) > 0 { string.append(out, ": ") }
-  if array.len(rows) == 0 { string.append(out, "Film") } else { string.append(out, str.view(text.truncate(str.view(array.borrow(rows, 0)), 60))) }
+  if array.len(rows) == 0 { string.append(out, "Film") }
+  else {
+    let row: str = str.view(array.borrow(rows, 0))
+    string.append(out, str.view(text.truncate(row, 60)))
+    if str.len(row) > 60 { string.append(out, "…") }
+  }
   out
 }
 
@@ -126,3 +133,16 @@ pub fn summary(film: ref<Film>) -> string effects {alloc} {
 }
 
 pub fn within(folder: str, id: str, ending: str) -> string effects {alloc} { path.join(folder, text.concat(id, ending)) }
+
+/// The title as a file name.
+pub fn file_name(film: ref<Film>) -> string effects {alloc} {
+  var out: string = title(film)
+  var refused: array<string> = ["\\", "/", ":", "*", "?", "\"", "<", ">", "|", "…", "."]
+  var i: u64 = 0
+  loop {
+    if i >= array.len(refused) { break }
+    out = text.replace(str.view(out), str.view(array.borrow(refused, i)), "")
+    i += 1
+  }
+  text.trim(str.view(out))
+}

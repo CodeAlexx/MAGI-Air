@@ -1,0 +1,115 @@
+// Holds one language model with eyes for the Prompt Lab: magi-writer FOLDER SIZE MODEL-FOLDER MANIFESTS IDLE-SECONDS.
+// It opens the model once (AIR's shared prompt engine, toolkits/prompt) and answers `question` files in FOLDER with `answer` files,
+// until a file `release` appears or nobody has asked for IDLE-SECONDS. `cancel` ends the answer that is being written.
+module magi_air.writer
+import "../AIR/toolkits/prompt/engine.ai" as engine
+import "../AIR/toolkits/prompt/profile.ai" as profile
+import "../AIR/toolkits/prompt/runtime.ai" as runtime
+import "../AIR/toolkits/prompt/types.ai" as prompt
+import "../AIR/toolkits/prompt/vl_media.ai" as vl_media
+import std.files as files
+import std.gpu as agpu
+import std.path as path
+import std.text as text
+import "lab.ai" as lab
+
+fn size_of(name: str) -> prompt.ModelChoice effects {} {
+  if name == "32b" { return prompt.ModelChoice.Qwen3VL32B }
+  if name == "8b" { return prompt.ModelChoice.Qwen3VL8B }
+  prompt.ModelChoice.Qwen3VL4B
+}
+
+fn answer(context: ref<GpuContext>, stream: ref<GpuStream>, model: ref<engine.Captioner>, size: prompt.ModelChoice, folder: str, question: ref<lab.Question>) -> lab.Answer
+    effects {alloc, env, fs.meta, fs.read, fs.write, gpu, io.write, process, time} {
+  match write(context, stream, model, size, folder, question) {
+    ok(content) => lab.Answer {fine: true, content: content},
+    err(message) => lab.Answer {fine: false, content: message},
+  }
+}
+
+fn write(context: ref<GpuContext>, stream: ref<GpuStream>, model: ref<engine.Captioner>, size: prompt.ModelChoice, folder: str, question: ref<lab.Question>) -> result<string, string>
+    effects {alloc, env, fs.meta, fs.read, fs.write, gpu, io.write, process, time} {
+  var turns: array<prompt.Turn> = array.new()
+  var i: u64 = 0
+  let held: ref<array<lab.Turn>> = struct.borrow(question, field=turns)
+  loop {
+    if i >= array.len(held) { break }
+    let turn: ref<lab.Turn> = array.borrow(held, i)
+    array.push(turns, prompt.turn(if turn.person { prompt.Role.User } else { prompt.Role.Assistant }, str.view(struct.borrow(turn, field=content))))
+    i += 1
+  }
+  var pictures: array<prompt.Attachment> = array.new()
+  let files_of: ref<array<string>> = struct.borrow(question, field=pictures)
+  i = 0
+  loop {
+    if i >= array.len(files_of) { break }
+    array.push(pictures, prompt.attachment(str.view(array.borrow(files_of, i)), prompt.AttachmentKind.Image, i + 1))
+    i += 1
+  }
+  var request: prompt.Request = prompt.request(size, prompt.Task.Prompt, prompt.Transform.None, str.view(struct.borrow(question, field=instruction)), turns, pictures)
+  struct.set(request, string.copy(str.view(struct.borrow(question, field=system))), field=system)
+  struct.set(request, question.longest, field=maximum_new_tokens)
+  let warmth: f32 = cast.float(question.warmth)
+  struct.set(request, warmth, field=temperature)
+  struct.set(request, question.seed, field=sampling_seed)
+  struct.set(request, path.join(folder, "cancel"), field=cancel_path)
+  var seen: array<vl_media.Visual> = try vl_media.prepare(struct.borrow(request, field=attachments), str.view(path.join(folder, "media")))
+  var done: engine.Captioned = try engine.caption(context, stream, model, request, seen, false)
+  let response: ref<prompt.Response> = struct.borrow(done, field=response)
+  result.ok(string.copy(str.view(struct.borrow(response, field=content))))
+}
+
+fn hold(folder: str, size: prompt.ModelChoice, model_folder: str, manifests: str, idle: u64) -> result<unit, string>
+    effects {alloc, env, fs.meta, fs.read, fs.write, gpu, io.write, process, time} {
+  var found: prompt.Availability = runtime.discover_at(size, model_folder)
+  if not found.available { return result.err(string.copy(str.view(struct.borrow(found, field=reason)))) }
+  var sources: engine.Sources = engine.sources(found, manifests)
+  var context: GpuContext = match agpu.open(0) { ok(v) => v, err(problem) => { return result.err(string.copy(problem.message)) } }
+  var stream: GpuStream = match agpu.compute_stream(context) { ok(v) => v, err(problem) => { return result.err(string.copy(problem.message)) } }
+  var room: u64 = 8192
+  var model: engine.Captioner = try engine.open_captioner(context, stream, sources, profile.for_model(size), room, false)
+  let ready: bool = lab.put(folder, "ready", "ready")
+  var last: u64 = time.monotonic_ns()
+  loop {
+    if lab.there(folder, "release") or (time.monotonic_ns() - last) / 1000000000 >= idle { break }
+    if lab.there(folder, "question") {
+      let source: string = lab.take(folder, "question")
+      match lab.question(str.view(source)) {
+        none => { let sent: bool = lab.reply(folder, false, "The question could not be read") },
+        some(q) => {
+          var question: lab.Question = q
+          var told: lab.Answer = answer(context, stream, model, size, folder, question)
+          // A long talk or many pictures need more room than the model was opened with.
+          loop {
+            if told.fine or room >= 65536 or not text.contains(str.view(struct.borrow(told, field=content)), "exceeds the open limit") { break }
+            let closed: result<unit, string> = engine.close_captioner(stream, model)
+            room = room * 2
+            model = try engine.open_captioner(context, stream, sources, profile.for_model(size), room, false)
+            told = answer(context, stream, model, size, folder, question)
+          }
+          let sent: bool = lab.reply(folder, told.fine, str.view(struct.borrow(told, field=content)))
+        },
+      }
+      last = time.monotonic_ns()
+    }
+    time.sleep_ms(50)
+  }
+  let closed: result<unit, string> = engine.close_captioner(stream, model)
+  let c1: result<unit, gpu.error> = agpu.close_stream(stream)
+  let c2: result<unit, gpu.error> = agpu.close(context)
+  result.ok(())
+}
+
+pub fn main(args: view<str>) -> i32 effects {alloc, env, fs.meta, fs.read, fs.write, gpu, io.write, process, time} {
+  if view.len(args) != 6 { io.ewrite("magi-writer FOLDER 4b|8b|32b MODEL-FOLDER MANIFESTS IDLE-SECONDS\n")
+    return 2 }
+  let folder: str = view.get(args, 1)
+  if lab.there(folder, "release") { return 0 }
+  let begun: bool = lab.put(folder, "begun", "begun")
+  let idle: u64 = match text.parse_u64(view.get(args, 5)) { some(v) => v, none => 300 }
+  match hold(folder, size_of(view.get(args, 2)), view.get(args, 3), view.get(args, 4), idle) {
+    ok(_) => 0,
+    err(message) => { let sent: bool = lab.reply(folder, false, str.view(message))
+      1 },
+  }
+}

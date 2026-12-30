@@ -1,0 +1,180 @@
+// Prompt Lab without a window and without a graphics card: what the language model is told, how its answer becomes a scene, moments
+// and sounds, and the files through which the window and the model's own program (writer.ai) speak.
+module magi_air.lab
+import std.files as files
+import std.path as path
+import std.text as text
+
+pub type Turn = struct { person: bool, content: string } derive codec(strict)
+pub type Question = struct { system: string, turns: array<Turn>, instruction: string, pictures: array<string>, longest: u64, warmth: f64, seed: u64 } derive codec(strict)
+pub type Answer = struct { fine: bool, content: string } derive codec(strict)
+
+/// What the lab writes: the three boxes of the page Films.
+pub type Draft = struct { scene: string, moments: string, sounds: string } derive codec(strict)
+
+pub fn empty() -> Draft effects {alloc} { Draft {scene: string.new(), moments: string.new(), sounds: string.new()} }
+
+fn number(value: u64) -> string effects {alloc} { string.from_int(cast.sat(value)) }
+
+/// The system text for an answer that fills the boxes. The rules come from the model makers' own guide for captions and from the films made here.
+pub fn film_system(seconds: u64, pictures: u64) -> string effects {alloc} {
+  let most: u64 = if seconds <= 5 { 2 } else { if seconds <= 10 { 3 } else { if seconds <= 15 { 4 } else { 6 } } }
+  var out: string = string.copy("You write prompts for a video model that makes films with sound. Turn the user's idea into one continuous shot of ")
+  string.append(out, str.view(number(seconds)))
+  string.append(out, " seconds. Answer with exactly these three parts, each heading on a line of its own, and nothing else:\n\nSCENE\nOne paragraph of 60 to 140 words: the kind of film, every person, creature and thing that can be seen with its age, face, hair, clothes, colours and place in the picture, the setting, the light, the framing and the camera.\n\nMOMENTS\nAt most ")
+  string.append(out, str.view(number(most)))
+  string.append(out, " lines, one line for each thing that happens, in order, each beginning with who acts.\n\nSOUNDS\nOne line: what is heard, and whether there is music.\n\nRules: Plain, exact English in the present tense. Say what can be seen or heard, never what is meant or felt without a visible sign. Keep every wish of the user, adult themes included; add only what is missing. The hero is large in the picture, with open eyes, unless the user wants something else. The camera stays where it is unless the user asks for a move; then name one simple move. Every action has a line of its own in MOMENTS and fits its few seconds, with its physical cause and effect; the last line gives the film an ending. Describe a person the same way everywhere. Spoken words stand in double quotes inside a MOMENTS line, in the user's language, short enough to be said in that time. No headings other than the three, no lists of qualities, no times.")
+  if pictures > 0 { string.append(out, " The first attached picture is the first moment of the film: describe exactly what is in it, change nothing in it, and let the moments go on from there.") }
+  out
+}
+
+pub fn ideas_system() -> string effects {alloc} {
+  string.copy("You think up short films. Give three clearly different ideas for the user's wish, numbered 1 to 3, each with a title and two or three sentences: who, where, what happens, how it ends. If pictures are attached, use what is in them. Keep every wish of the user. End by asking which one to write.")
+}
+
+pub fn story_system(seconds: u64) -> string effects {alloc} {
+  var out: string = string.copy("You break a story into shots for a video model. Each shot is one continuous film of ")
+  string.append(out, str.view(number(seconds)))
+  string.append(out, " seconds and is made on its own, so describe the people and the place fully and in the same words in every shot. Use as few shots as the story needs, at most six. For each shot write: Shot and its number, what its first picture shows, what happens in it, and what is heard. Keep the hero large in the picture. Keep every wish of the user.")
+  out
+}
+
+pub fn talk_system() -> string effects {alloc} {
+  string.copy("You are a creative partner helping the user turn an idea into a short film with sound. Talk naturally and keep replies short. Look closely at any attached pictures and say what you see when it helps. Ask one or two short questions when the idea is unclear, and offer concrete choices. Respect the user's stated content, including adult themes, without lecturing. Do not write the final prompt until the user asks for it.")
+}
+
+/// What a button asks for. An empty text means that the button only sends what was typed.
+pub fn request_of(button: str) -> string effects {alloc} {
+  if button == "lab_write" { return string.copy("Write the prompt now from our conversation. Include every choice we agreed on.") }
+  if button == "lab_expand" { return string.copy("Make the prompt richer: more exact looks, clearer actions with cause and effect, light, and sound. Keep its story.") }
+  if button == "lab_shorten" { return string.copy("Make the prompt shorter without losing who is there, what happens, what is said, or the camera.") }
+  if button == "lab_cinematic" { return string.copy("Make the prompt more cinematic through framing, lens, light, pacing and sound, without adding to the story.") }
+  if button == "lab_describe" { return string.copy("Describe what you see in the attached pictures: the people or creatures, their looks, clothes and pose, the place, the light, the colours, the camera. Then offer two short ideas of what could happen next.") }
+  if button == "lab_compare" { return string.copy("The attached pictures are taken from the film that was made, in order. Compare them with the prompt. Say briefly what fits, then what is wrong, the most important first, and for each fault the words to add, take out or change.") }
+  string.new()
+}
+
+/// The request with the prompt as it stands and the words that were typed.
+pub fn instruction(asked: str, typed: str, draft: ref<Draft>) -> string effects {alloc} {
+  var out: string = string.new()
+  let now: string = write(draft)
+  if str.len(str.view(now)) > 0 {
+    string.append(out, "The prompt as it stands:\n\n")
+    string.append(out, str.view(now))
+    string.append(out, "\n\n")
+  }
+  string.append(out, asked)
+  if str.len(asked) > 0 and str.len(typed) > 0 { string.append(out, "\n\nAlso: ") }
+  string.append(out, typed)
+  out
+}
+
+pub fn write(draft: ref<Draft>) -> string effects {alloc} {
+  let scene: string = text.trim(str.view(struct.borrow(draft, field=scene)))
+  let moments: string = text.trim(str.view(struct.borrow(draft, field=moments)))
+  let sounds: string = text.trim(str.view(struct.borrow(draft, field=sounds)))
+  var out: string = string.new()
+  if str.len(str.view(scene)) + str.len(str.view(moments)) + str.len(str.view(sounds)) == 0 { return out }
+  string.append(out, "SCENE\n")
+  string.append(out, str.view(scene))
+  string.append(out, "\n\nMOMENTS\n")
+  string.append(out, str.view(moments))
+  string.append(out, "\n\nSOUNDS\n")
+  string.append(out, str.view(sounds))
+  out
+}
+
+// A line without the marks a language model likes to put before it: "- ", "* ", "1. ", "**".
+fn bare(line: str) -> string effects {alloc} {
+  let clean: string = text.trim(str.view(text.replace(line, "**", "")))
+  let row: str = str.view(clean)
+  if str.starts_with(row, "- ") or str.starts_with(row, "* ") { return text.trim(str.slice(row, 2, str.len(row))) }
+  if str.len(row) > 3 {
+    let first: str = str.slice(row, 0, 1)
+    let second: str = str.slice(row, 1, 3)
+    if text.contains("123456789", first) and (second == ". " or second == ") ") { return text.trim(str.slice(row, 3, str.len(row))) }
+  }
+  string.copy(row)
+}
+
+// 1 scene, 2 moments, 3 sounds, 0 no heading.
+fn heading(line: str) -> u64 effects {alloc} {
+  let row: string = text.trim(str.view(text.replace(str.view(text.replace(line, "#", "")), ":", "")))
+  let word: str = str.view(row)
+  if word == "SCENE" or word == "Scene" { return 1 }
+  if word == "MOMENTS" or word == "Moments" { return 2 }
+  if word == "SOUNDS" or word == "Sounds" or word == "SOUND" { return 3 }
+  0
+}
+
+/// The three parts of an answer; none when it has no scene and no moments, so nothing that stands in the boxes is lost.
+pub fn read(answer: str) -> option<Draft> effects {alloc} {
+  var out: Draft = empty()
+  var rows: array<string> = text.lines(str.view(text.replace(answer, "\r", "")))
+  var part: u64 = 0
+  var scene: string = string.new()
+  var moments: string = string.new()
+  var sounds: string = string.new()
+  var i: u64 = 0
+  loop {
+    if i >= array.len(rows) { break }
+    let line: string = bare(str.view(array.borrow(rows, i)))
+    var row: string = string.copy(str.view(line))
+    var found: u64 = heading(str.view(line))
+    // "SCENE: A garden ..." has its heading and its text on one line.
+    if found == 0 {
+      if str.starts_with(str.view(line), "SCENE:") { found = 1 }
+      if str.starts_with(str.view(line), "MOMENTS:") { found = 2 }
+      if str.starts_with(str.view(line), "SOUNDS:") { found = 3 }
+      if found > 0 { row = text.trim(str.slice(str.view(line), if found == 1 { 6 } else { if found == 2 { 8 } else { 7 } }, str.len(str.view(line)))) }
+    } else { row = string.new() }
+    if found > 0 { part = found }
+    if str.len(str.view(row)) > 0 {
+      if part == 1 { join(scene, " ", str.view(row)) }
+      if part == 2 { join(moments, "\n", str.view(row)) }
+      if part == 3 { join(sounds, " ", str.view(row)) }
+    }
+    i += 1
+  }
+  if str.len(str.view(scene)) == 0 and str.len(str.view(moments)) == 0 { return option.none() }
+  struct.set(out, scene, field=scene)
+  struct.set(out, moments, field=moments)
+  struct.set(out, sounds, field=sounds)
+  option.some(out)
+}
+
+fn join(out: ref<string>, between: str, more: str) -> unit effects {alloc} {
+  if str.len(str.view(out)) > 0 { string.append(out, between) }
+  string.append(out, more)
+}
+
+/// Writes a file in one step, so the other side never reads half of it.
+pub fn put(folder: str, name: str, content: str) -> bool effects {alloc, fs.write} {
+  let file: string = path.join(folder, name)
+  match files.write_atomic(str.view(file), text.concat(str.view(file), ".part"), content) { ok(_) => true, err(_) => false }
+}
+
+pub fn there(folder: str, name: str) -> bool effects {alloc, fs.meta} { match files.exists(str.view(path.join(folder, name))) { ok(v) => v, err(_) => false } }
+
+pub fn take(folder: str, name: str) -> string effects {alloc, fs.read, fs.write} {
+  let file: string = path.join(folder, name)
+  match files.read_text(str.view(file)) {
+    ok(v) => { let gone: result<unit, fs.error> = files.remove(str.view(file))
+      v }, err(_) => string.new() }
+}
+
+pub fn pack(question: ref<Question>) -> option<string> effects {alloc} {
+  match Question_encode(question) { ok(v) => option.some(v), err(_) => option.none() }
+}
+pub fn question(source: str) -> option<Question> effects {alloc} { match Question_decode(source) { ok(v) => option.some(v), err(_) => option.none() } }
+pub fn reply(folder: str, fine: bool, content: str) -> bool effects {alloc, fs.write} {
+  var answer: Answer = Answer {fine: fine, content: string.copy(content)}
+  match Answer_encode(answer) { ok(v) => put(folder, "answer", str.view(v)), err(_) => false }
+}
+pub fn answer(source: str) -> option<Answer> effects {alloc} { match Answer_decode(source) { ok(v) => option.some(v), err(_) => option.none() } }
+pub fn load(file: str) -> Draft effects {alloc, fs.read} {
+  match files.read_text(file) { ok(source) => match Draft_decode(str.view(source)) { ok(v) => v, err(_) => empty() }, err(_) => empty() }
+}
+pub fn save(file: str, draft: ref<Draft>) -> bool effects {alloc, fs.write} {
+  match Draft_encode(draft) { ok(v) => put(str.view(path.dirname(file)), str.view(path.basename(file)), str.view(v)), err(_) => false }
+}

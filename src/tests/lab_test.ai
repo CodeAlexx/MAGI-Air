@@ -1,0 +1,16 @@
+module magi_air.tests.lab_test
+import "../lab.ai" as lab
+fn show(source: str) -> unit effects {alloc, io.write} {
+  match lab.read(source) { some(v) => { var d: lab.Draft = v
+    io.write(str.view(lab.write(d)))
+    io.write("\n=====\n") }, none => { io.write("NONE\n=====\n") } }
+}
+pub fn main(args: view<str>) -> i32 effects {alloc, io.write} {
+  show("SCENE\nA garden.\nWarm light.\n\nMOMENTS\n1. The cat sits.\n- It says: \"Hello.\"\n\nSOUNDS\nBirds.")
+  show("**SCENE:** A garden: red roses.\r\n\r\n### Moments\r\n* It rains.\r\n**SOUNDS**\r\nRain, no music.")
+  show("I cannot see a picture.")
+  var d: lab.Draft = lab.empty()
+  io.write(str.view(lab.instruction("", "a cook sings", d)))
+  io.write("\n")
+  0
+}

@@ -1,0 +1,1 @@
+{"schema":"air.compute.offload","version":1,"block_count":1,"tensors":[{"block":0,"name":"embed_tokens.weight","tensor":"model.language_model.embed_tokens.weight","target_dtype":"bf16"},{"block":0,"name":"norm.weight","tensor":"model.language_model.norm.weight","target_dtype":"bf16"},{"block":0,"name":"lm_head.weight","tensor":"lm_head.weight","target_dtype":"bf16"}]}
