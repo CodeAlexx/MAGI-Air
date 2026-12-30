@@ -37,6 +37,11 @@ Two sizes are 720p. `25 pictures a second` makes movement smoother and has twice
 words, each with the next seed; the model is read only once for all, so together they are quicker than one after another. The estimate says when a wish is
 larger than any film drawn on this card so far.
 
+## MAGI refiner
+
+Draws a finished film anew at about 1080p with 25 pictures a second; the original and its sound stay. About 10 minutes for 5 seconds of film, 35 for 15.
+It draws cleanly only at a few sizes, so the program picks one and gives the film its own shape back.
+
 ## Prompt Lab
 
 The second page (Ctrl+2). Write a rough idea and press Enter: a language model on this PC makes the full prompt, in the same three boxes. `Richer`, `Shorter`

@@ -230,12 +230,38 @@ fn upscale(places: ref<places_of.Places>, folder: str, id: str, from: str) -> re
   keep(places, id, from, "Twice as large")
 }
 
-fn sixteens(value: f64) -> u64 effects {} {
-  let n: u64 = cast.sat(value / 16.0 + 0.5)
-  if n < 2 { 32 } else { n * 16 }
+fn evens(value: f64) -> u64 effects {} {
+  let n: u64 = cast.sat(value / 2.0 + 0.5)
+  n * 2
 }
 
-// MAGI's own upscaler: the film is read back in, drawn anew 2.125 times as large with 25 pictures a second, and gets its own sound again.
+// The sizes the refiner reads and draws: width, height, larger width, larger height. Its one step only knows the enlargements
+// it was trained with (32 to 68 and 56 to 120 cells, and close to them); 2.06 or 2.16 times gives double edges on everything.
+// Square has no clean size at all: such a film stands in the middle of a wide one with mirrored sides, which are cut off again.
+fn refiner_sizes(shape: f64) -> array<u64> effects {alloc} {
+  var wide: array<u64> = [960, 480, 2048, 1024]
+  var film: array<u64> = [896, 512, 1920, 1088]
+  var tall: array<u64> = [512, 896, 1088, 1920]
+  if shape > 1.87 { wide } else { if shape > 0.65 { film } else { tall } }
+}
+
+const EXACT: str = "flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp:out_color_matrix=bt709:out_range=tv"
+
+fn coded(argv: ref<array<string>>, filter: str, quality: str) -> unit effects {alloc} {
+  array.push(argv, "-vf")
+  array.push(argv, string.copy(filter))
+  array.push(argv, "-crf")
+  array.push(argv, string.copy(quality))
+  let more: array<str> = ["-c:v", "libx264", "-preset", "slow", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+  var i: u64 = 0
+  loop {
+    if i >= array.len(more) { break }
+    array.push(argv, string.copy(array.get(more, i)))
+    i += 1
+  }
+}
+
+// MAGI's own upscaler: the film is read back in, drawn anew about twice as large with 25 pictures a second, and gets its own sound again.
 // It is made for films of 896 x 512; any other is read in at about that size.
 fn refine(places: ref<places_of.Places>, folder: str, id: str, from: str) -> result<bool, string> effects {alloc, fs.meta, fs.read, fs.write, process} {
   let films: string = string.copy(str.view(struct.borrow(places, field=films)))
@@ -247,14 +273,38 @@ fn refine(places: ref<places_of.Places>, folder: str, id: str, from: str) -> res
   if array.len(sides) != 2 { return result.err(string.copy("the film's size could not be read")) }
   let wide: f64 = match text.parse_f64(str.view(array.borrow(sides, 0))) { some(v) => v, none => { return result.err(string.copy("the film's size could not be read")) } }
   let high: f64 = match text.parse_f64(str.view(array.borrow(sides, 1))) { some(v) => v, none => { return result.err(string.copy("the film's size could not be read")) } }
-  let area: f64 = wide * high
-  // 960 x 480 and 896 x 512 stay as they are; at much smaller sizes the refiner draws double edges on what moves
-  let shrink: f64 = if area > 470000.0 or area < 420000.0 { math.sqrt(458752.0 / area) } else { 1.0 }
-  let w: u64 = sixteens(wide * shrink)
-  let h: u64 = sixteens(high * shrink)
+  if wide < 16.0 or high < 16.0 { return result.err(string.copy("the film's size could not be read")) }
+  let sizes: array<u64> = refiner_sizes(wide / high)
+  let w: u64 = array.get(sizes, 0)
+  let h: u64 = array.get(sizes, 1)
+  let large_w: u64 = array.get(sizes, 2)
+  let large_h: u64 = array.get(sizes, 3)
+  let framed: bool = wide / high > 0.65 and wide / high < 1.6
+  let inner: u64 = if framed { evens(512.0 * wide / high) } else { w }
   let read: string = path.join(folder, "read.safetensors")
   if not places_of.there(str.view(read)) {
-    let _ = try stage(folder, "read", [string.copy(str.view(engine)), "read", string.copy(str.view(source)), digits(w), digits(h), places_of.setting(places, "picture_encoder"), string.copy(str.view(read))])
+    var given: string = string.copy(str.view(source))
+    if framed {
+      let side: string = digits((w - inner) / 4 * 2)
+      let other: string = digits(w - inner - (w - inner) / 4 * 2)
+      var filter: string = text.concat("scale=", str.view(digits(inner)))
+      string.append(filter, ":512:")
+      string.append(filter, EXACT)
+      string.append(filter, ",format=yuv444p,pad=896:512:")
+      string.append(filter, str.view(side))
+      string.append(filter, ":0,fillborders=")
+      string.append(filter, str.view(side))
+      string.append(filter, ":")
+      string.append(filter, str.view(other))
+      string.append(filter, ":0:0:mirror")
+      given = path.join(folder, "framed.mp4")
+      var framing: array<string> = [places_of.setting(places, "ffmpeg"), "-nostdin", "-y", "-loglevel", "error", "-i", string.copy(str.view(source))]
+      coded(framing, str.view(filter), "8")
+      array.push(framing, "-an")
+      array.push(framing, string.copy(str.view(given)))
+      let _ = try stage(folder, "frame", framing)
+    }
+    let _ = try stage(folder, "read", [string.copy(str.view(engine)), "read", given, digits(w), digits(h), places_of.setting(places, "picture_encoder"), string.copy(str.view(read))])
   }
   let words: string = path.join(folder, "text.safetensors")
   let against: string = path.join(folder, "against.safetensors")
@@ -268,7 +318,7 @@ fn refine(places: ref<places_of.Places>, folder: str, id: str, from: str) -> res
   let fine: string = path.join(folder, "refined.safetensors")
   if not places_of.there(str.view(fine)) {
     match stage(folder, "refine", [places_of.setting(places, "refiner"), places_of.setting(places, "refiner_model"), string.copy(str.view(read)),
-        digits(sixteens(cast.float(h) * 2.125)), digits(sixteens(cast.float(w) * 2.125)), "42", string.copy(str.view(words)), string.copy(str.view(against)), string.copy(str.view(fine)),
+        digits(large_h), digits(large_w), "42", string.copy(str.view(words)), string.copy(str.view(against)), string.copy(str.view(fine)),
         "lora", places_of.setting(places, "refiner_lora")]) {
       ok(_) => {},
       err(problem) => { return if text.contains(str.view(problem), "stopped as asked") { result.ok(false) } else { result.err(problem) } },
@@ -277,8 +327,37 @@ fn refine(places: ref<places_of.Places>, folder: str, id: str, from: str) -> res
   let raw: string = path.join(folder, "raw.mp4")
   try stage(folder, "finish", [engine, "finish", string.copy(str.view(fine)), places_of.setting(places, "picture_decoder"), places_of.setting(places, "sound_decoder"),
     places_of.setting(places, "sound_numbers"), string.copy(str.view(raw)), "25"])
-  try stage(folder, "save", [places_of.setting(places, "ffmpeg"), "-nostdin", "-y", "-loglevel", "error", "-i", raw, "-i", source, "-map", "0:v:0", "-map", "1:a:0?",
-    "-c", "copy", "-shortest", "-movflags", "+faststart", film_of.within(str.view(films), id, ".mp4")])
+  // The mirrored sides go off again; a film of a slightly other shape was stretched a little, and gets its own shape back.
+  let shown: u64 = if framed { evens(1920.0 * cast.float(inner) / 896.0) } else { large_w }
+  let height: f64 = cast.float(shown) * high / wide
+  let off: f64 = height / cast.float(large_h)
+  var saving: array<string> = [places_of.setting(places, "ffmpeg"), "-nostdin", "-y", "-loglevel", "error", "-i", raw, "-i", source, "-map", "0:v:0", "-map", "1:a:0?"]
+  if framed or off < 0.99 or off > 1.01 {
+    var filter: string = text.concat("crop=", str.view(digits(shown)))
+    string.append(filter, ":")
+    string.append(filter, str.view(digits(large_h)))
+    if off < 0.99 or off > 1.01 {
+      string.append(filter, ",scale=")
+      string.append(filter, str.view(digits(shown)))
+      string.append(filter, ":")
+      string.append(filter, str.view(digits(evens(height))))
+      string.append(filter, ":")
+      string.append(filter, EXACT)
+    }
+    string.append(filter, ",setsar=1")
+    coded(saving, str.view(filter), "14")
+  } else {
+    array.push(saving, "-c:v")
+    array.push(saving, "copy")
+  }
+  var k: u64 = 0
+  var ending: array<string> = ["-c:a", "copy", "-shortest", "-movflags", "+faststart", film_of.within(str.view(films), id, ".mp4")]
+  loop {
+    if k >= array.len(ending) { break }
+    array.push(saving, string.copy(str.view(array.borrow(ending, k))))
+    k += 1
+  }
+  try stage(folder, "save", saving)
   try thumbnail(places, folder, id)
   let gone1: result<unit, fs.error> = files.remove(str.view(read))
   let gone2: result<unit, fs.error> = files.remove(str.view(words))

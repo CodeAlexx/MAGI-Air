@@ -25,6 +25,10 @@
     "{minutes}",
     "--"
   ],
+  "refiner": "C:/MAGI-Air/engine/magi-refiner.exe",
+  "refiner_words": "C:/MAGI-Air/engine/magi-refiner-words.exe",
+  "refiner_model": "E:/Models/MAGI-2-preview-refiner/magi2_refiner_int8_convrot.safetensors",
+  "refiner_lora": "E:/Models/MAGI-2-refiner-1step/refiner-1step.safetensors",
   "writer": "C:/MAGI-Air/engine/magi-writer.exe",
   "writer_manifests": "C:/MAGI-Air/share/writer-manifests",
   "writers": [
