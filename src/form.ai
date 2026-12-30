@@ -1,0 +1,133 @@
+// The caption form MAGI-2 was trained on. The person writes a scene and one line for each thing that happens; this lays
+// them out under the model's own headings, with the times spread over the film. A caption that already has the form is
+// passed on untouched.
+module magi_air.form
+import std.text as text
+import "film.ai" as film_of
+
+fn put(out: ref<string>, value: str) -> unit effects {alloc} { string.append(out, value) }
+
+fn field(out: ref<string>, name: str, value: str) -> unit effects {alloc} {
+  if str.len(value) == 0 { return () }
+  put(out, name)
+  put(out, ":")
+  put(out, value)
+  put(out, "\n")
+}
+
+/// Tenths of a second as 00:07.5.
+pub fn clock(tenths: u64) -> string effects {alloc} {
+  var out: string = text.pad_decimal(tenths / 600, 2)
+  put(out, ":")
+  put(out, str.view(text.pad_decimal(tenths / 10 % 60, 2)))
+  put(out, ".")
+  put(out, str.view(string.from_int(cast.sat(tenths % 10))))
+  out
+}
+
+fn span(from: u64, to: u64) -> string effects {alloc} {
+  var out: string = clock(from)
+  put(out, "-")
+  put(out, str.view(clock(to)))
+  out
+}
+
+/// The lines that are not empty; none at all gives the scene itself as the one thing that happens.
+pub fn beats(events: str, scene: str) -> array<string> effects {alloc} {
+  var out: array<string> = array.new()
+  var rows: array<string> = text.lines(events)
+  var i: u64 = 0
+  loop {
+    if i >= array.len(rows) { break }
+    let row: string = text.trim(str.view(array.borrow(rows, i)))
+    if str.len(str.view(row)) > 0 { array.push(out, row) }
+    i += 1
+  }
+  if array.len(out) == 0 { array.push(out, text.replace(str.view(text.trim(scene)), "\n", " ")) }
+  out
+}
+
+/// Words between the first pair of double quotes, straight or curly: they are spoken in the film.
+pub fn quoted(row: str) -> string effects {alloc} {
+  let plain: string = text.replace(str.view(text.replace(row, "“", "\"")), "”", "\"")
+  var parts: array<string> = text.split(str.view(plain), "\"")
+  if array.len(parts) < 3 { return string.new() }
+  text.trim(str.view(array.borrow(parts, 1)))
+}
+
+fn shape(width: u64, height: u64) -> string effects {alloc} {
+  var a: u64 = width
+  var b: u64 = height
+  loop {
+    if b == 0 { break }
+    let rest: u64 = a % b
+    a = b
+    b = rest
+  }
+  let step: u64 = if a == 0 { 1 } else { a }
+  var out: string = string.from_int(cast.sat(width / step))
+  put(out, ":")
+  put(out, str.view(string.from_int(cast.sat(height / step))))
+  out
+}
+
+pub fn caption(film: ref<film_of.Film>) -> string effects {alloc} {
+  let raw: string = text.trim(str.view(struct.borrow(film, field=scene)))
+  if text.contains(str.view(raw), "# global_layer") { return raw }
+  let scene: string = text.replace(str.view(raw), "\n", " ")
+  var rows: array<string> = beats(str.view(struct.borrow(film, field=events)), str.view(scene))
+  let sounds: string = text.replace(str.view(text.trim(str.view(struct.borrow(film, field=sounds)))), "\n", " ")
+  let tenths: u64 = film.seconds * 10
+  let first: bool = str.len(str.view(struct.borrow(film, field=picture))) > 0
+  var speech: bool = false
+  var all: string = string.new()
+  var i: u64 = 0
+  loop {
+    if i >= array.len(rows) { break }
+    if i > 0 { put(all, " Then: ") }
+    put(all, str.view(array.borrow(rows, i)))
+    if str.len(str.view(quoted(str.view(array.borrow(rows, i))))) > 0 { speech = true }
+    i += 1
+  }
+  var out: string = string.copy("# global_layer\n\n")
+  field(out, "context", str.view(scene))
+  var story: string = text.concat("A ", str.view(string.from_int(cast.sat(film.seconds))))
+  put(story, "-second continuous shot. ")
+  put(story, str.view(scene))
+  if str.view(all) != str.view(scene) {
+    put(story, " ")
+    put(story, str.view(all))
+  }
+  field(out, "description", str.view(story))
+  put(out, "\n## audio_baseline\n\n")
+  if str.len(str.view(sounds)) > 0 { field(out, "ambience", str.view(sounds)) }
+  else { field(out, "ambience", "Natural sound of the place and of everything that moves in it.") }
+  if speech { put(out, "\n### dialogue\n\nlanguage:English\n") }
+  put(out, "\n## video_metadata\n\n")
+  field(out, "duration", str.view(text.concat(string.from_int(cast.sat(film.seconds)), ".0")))
+  field(out, "aspect_ratio", str.view(shape(film.width, film.height)))
+  put(out, "\n## lighting_baseline\n\nconditions:Stable exposure for the whole clip.\n")
+  put(out, "\n## camera_cinematography\n\noverall_camera_style:one continuous, steady shot\n")
+  put(out, "\n# dynamic_layer\n\n## timeline_segments\n")
+  i = 0
+  loop {
+    if i >= array.len(rows) { break }
+    let from: u64 = tenths * i / array.len(rows)
+    let to: u64 = tenths * (i + 1) / array.len(rows)
+    let row: str = str.view(array.borrow(rows, i))
+    put(out, "\n### timeline_segments")
+    put(out, str.view(string.from_int(cast.sat(i + 1))))
+    put(out, "\n\n#### segment_basic_info\n\n")
+    field(out, "timestamp_range", str.view(span(from, to)))
+    field(out, "segment_description", row)
+    if i == 0 and first { put(out, "\n##### camera_delta\n\ncomposition:The opening frame is exactly the given picture.\n") }
+    let said: string = quoted(row)
+    if str.len(str.view(said)) > 0 {
+      put(out, "\n#### audio\n\n##### dialogue_lines\n\n###### dialogue_lines1\n\n")
+      field(out, "timestamp", str.view(span(from + (to - from) / 5, to - (to - from) / 5)))
+      field(out, "text", str.view(said))
+    }
+    i += 1
+  }
+  out
+}

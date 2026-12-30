@@ -1,0 +1,46 @@
+// Where MAGI-Air keeps its things. Everything lies in the program's own folder; share/settings.json names the model files.
+module magi_air.places
+import std.files as files
+import std.json as json
+import std.path as path
+import std.system as system
+import std.text as text
+
+pub type Places = struct { root: string, films: string, jobs: string, pictures: string, share: string, settings: json.Document }
+
+pub fn open() -> result<Places, string> effects {alloc, env, fs.read, fs.meta, fs.write} {
+  let program: string = match system.executable_path() { ok(v) => v, err(_) => { return result.err(string.copy("cannot find the program's own folder")) } }
+  let root: string = path.dirname(str.view(program))
+  let share: string = path.join(str.view(root), "share")
+  let file: string = path.join(str.view(share), "settings.json")
+  let source: string = match files.read_text(str.view(file)) { ok(v) => v, err(_) => { return result.err(text.concat("missing: ", str.view(file))) } }
+  var settings: json.Document = match json.parse(str.view(source)) { ok(v) => v, err(_) => { return result.err(text.concat("not readable: ", str.view(file))) } }
+  let films: string = path.join(str.view(root), "films")
+  let jobs: string = path.join(str.view(root), "data/jobs")
+  let pictures: string = path.join(str.view(root), "data/pictures")
+  let made: bool = make(str.view(films)) and make(str.view(jobs)) and make(str.view(pictures))
+  if not made { return result.err(text.concat("cannot write in ", str.view(root))) }
+  result.ok(Places {root: root, films: films, jobs: jobs, pictures: pictures, share: share, settings: settings})
+}
+
+fn make(folder: str) -> bool effects {fs.write} { match files.mkdirs(folder) { ok(_) => true, err(_) => false } }
+
+pub fn setting(places: ref<Places>, name: str) -> string effects {alloc} {
+  let d: ref<json.Document> = struct.borrow(places, field=settings)
+  match json.get(d, 0, name) { some(n) => match json.as_string(d, n) { some(v) => v, none => string.new() }, none => string.new() }
+}
+
+pub fn there(file: str) -> bool effects {fs.meta} { match files.exists(file) { ok(v) => v, err(_) => false } }
+
+/// The first model file that is missing, or an empty string.
+pub fn missing(places: ref<Places>) -> string effects {alloc, fs.meta} {
+  var names: array<string> = ["engine", "encoder", "tokenizer", "model", "lora", "picture_encoder", "picture_decoder", "sound_decoder", "sound_numbers", "ffmpeg"]
+  var i: u64 = 0
+  loop {
+    if i >= array.len(names) { break }
+    let file: string = setting(places, str.view(array.borrow(names, i)))
+    if not there(str.view(file)) { return text.concat(text.concat(str.view(array.borrow(names, i)), ": "), str.view(file)) }
+    i += 1
+  }
+  string.new()
+}

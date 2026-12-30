@@ -1,0 +1,688 @@
+// MAGI-Air: films with sound from words and a picture. The window; the films are made by worker.ai in a process of its own.
+module magi_air.main
+import "../AIR/toolkits/desktop/files.ai" as bin
+import "../AIR/toolkits/desktop/ui.ai" as desk
+import std.codec as codec
+import std.device_lock as device_lock
+import std.files as files
+import std.json as json
+import std.path as path
+import std.process as proc
+import std.system as system
+import std.tasks as tasks
+import std.text as text
+import std.time as clock
+import "film.ai" as film_of
+import "places.ai" as places_of
+import "worker.ai" as worker
+
+// One line of the list under the prompt.
+pub type Job = struct { id: string, state: string, kind: string, title: string }
+
+fn length_of(at: u64) -> u64 effects {} {
+  if at == 0 { 5 } else { if at == 1 { 8 } else { if at == 2 { 10 } else { if at == 3 { 15 } else { if at == 4 { 20 } else { 30 } } } } }
+}
+fn length_index(seconds: u64) -> u64 effects {} {
+  var at: u64 = 0
+  loop {
+    if at >= 5 or length_of(at) >= seconds { return at }
+    at += 1
+  }
+  at
+}
+fn width_of(at: u64) -> u64 effects {} { if at == 0 { 960 } else { if at == 1 { 896 } else { if at == 2 { 672 } else { if at == 3 { 512 } else { 640 } } } } }
+fn height_of(at: u64) -> u64 effects {} { if at == 0 { 480 } else { if at == 1 { 512 } else { if at == 2 { 672 } else { if at == 3 { 896 } else { 352 } } } } }
+fn size_index(width: u64, height: u64) -> u64 effects {} {
+  var at: u64 = 0
+  loop {
+    if at >= 5 or (width_of(at) == width and height_of(at) == height) { return at }
+    at += 1
+  }
+  at
+}
+
+fn digits(value: u64) -> string effects {alloc} { string.from_int(cast.sat(value)) }
+fn real(value: u64) -> f64 effects {} { cast.float(value) }
+fn say(app: ref<desk.Session>, value: str) -> unit effects {alloc, net, time} { let sent: result<unit, string> = desk.set_text(app, "status", value) }
+fn show(app: ref<desk.Session>, id: str, seen: bool) -> unit effects {alloc, net, time} { let sent: result<unit, string> = desk.set_bool(app, id, "visible", seen) }
+fn write(app: ref<desk.Session>, id: str, value: str) -> unit effects {alloc, net, time} { let sent: result<unit, string> = desk.set_text(app, id, value) }
+// The text boxes of Windows break lines only at a return and a line feed together; films keep plain line feeds.
+fn write_lines(app: ref<desk.Session>, id: str, value: str) -> unit effects {alloc, net, time} { write(app, id, str.view(text.replace(str.view(plain(value)), "\n", "\r\n"))) }
+fn plain(value: str) -> string effects {alloc} { text.replace(value, "\r", "") }
+fn turn(app: ref<desk.Session>, id: str, value: u64) -> unit effects {alloc, net, time} { let sent: result<unit, string> = desk.set_number(app, id, "selected", real(value)) }
+fn dial(app: ref<desk.Session>, id: str, value: u64) -> unit effects {alloc, net, time} { let sent: result<unit, string> = desk.set_number(app, id, "value", real(value)) }
+fn tick(app: ref<desk.Session>, id: str, value: bool) -> unit effects {alloc, net, time} { let sent: result<unit, string> = desk.set_bool(app, id, "active", value) }
+
+fn new_seed() -> u64 effects {alloc, random} {
+  match system.secure_random(4) {
+    ok(raw) => cast.wrap(view.read_u32_le(bytes.view(raw), 0) & 2147483647),
+    err(_) => 42,
+  }
+}
+
+// Names sort by time, so the newest film is the last name.
+fn new_id() -> string effects {alloc, time} { text.pad_decimal(cast.sat(time.now_ms()), 14) }
+
+fn show_estimate(app: ref<desk.Session>, film: ref<film_of.Film>) -> unit effects {alloc, net, time} {
+  var line: string = text.concat("About ", str.view(film_of.spoken(film_of.estimate(film))))
+  if film_of.cells(film) > film_of.most_cells() { string.append(line, ". Larger and longer than any film drawn on this card so far: it may not fit. Smaller or shorter is safe.") }
+  else { if film.seconds > 15 { string.append(line, ". Two films of 15 seconds, joined, are quicker.") } }
+  write(app, "estimate", str.view(line))
+}
+
+fn show_picture(app: ref<desk.Session>, film: ref<film_of.Film>) -> unit effects {alloc, net, time} {
+  let file: str = str.view(struct.borrow(film, field=picture))
+  let some_file: bool = str.len(file) > 0
+  let sent: result<unit, string> = desk.picture(app, "picture_preview", file)
+  show(app, "picture_preview", some_file)
+  if some_file { write(app, "choose_picture", str.view(path.basename(file))) } else { write(app, "choose_picture", "Choose or drop a picture") }
+}
+
+// Everything a film was made with goes back into the window; all of it can be changed again.
+fn show_film(app: ref<desk.Session>, film: ref<film_of.Film>) -> unit effects {alloc, net, time} {
+  write_lines(app, "scene", str.view(struct.borrow(film, field=scene)))
+  write_lines(app, "events", str.view(struct.borrow(film, field=events)))
+  write(app, "sounds", str.view(struct.borrow(film, field=sounds)))
+  write(app, "seed", str.view(digits(film.seed)))
+  turn(app, "size", size_index(film.width, film.height))
+  dial(app, "width", film.width)
+  dial(app, "height", film.height)
+  turn(app, "length", length_index(film.seconds))
+  dial(app, "steps", film.steps)
+  turn(app, "attention", film.attention)
+  tick(app, "lora", film.lora)
+  tick(app, "louder", film.louder)
+  tick(app, "random", film.random)
+  show_picture(app, film)
+  show_estimate(app, film)
+}
+
+fn film_names(folder: str) -> array<string> effects {alloc, fs.meta} {
+  var out: array<string> = array.new()
+  var names: array<string> = match files.list_dir(folder) { ok(v) => v, err(_) => { return out } }
+  codec.sort_keys(names)
+  var i: u64 = array.len(names)
+  loop {
+    if i == 0 { break }
+    i -= 1
+    let name: str = str.view(array.borrow(names, i))
+    if text.ends_with(name, ".json") { array.push(out, path.stem(name)) }
+  }
+  out
+}
+
+fn first_new(names: ref<array<string>>, known: ref<array<string>>) -> string effects {alloc} {
+  var i: u64 = 0
+  loop {
+    if i >= array.len(names) { break }
+    var j: u64 = 0
+    var old: bool = false
+    loop {
+      if j >= array.len(known) { break }
+      if str.view(array.borrow(known, j)) == str.view(array.borrow(names, i)) { old = true }
+      j += 1
+    }
+    if not old { return string.copy(str.view(array.borrow(names, i))) }
+    i += 1
+  }
+  string.new()
+}
+
+fn film_title(folder: str, id: str) -> string effects {alloc, fs.read} {
+  match film_of.load(str.view(film_of.within(folder, id, ".json"))) { some(film) => film_of.title(film), none => string.copy(id) }
+}
+
+fn show_films(app: ref<desk.Session>, folder: str) -> unit effects {alloc, fs.meta, fs.read, net, time} {
+  var names: array<string> = film_names(folder)
+  var out: codec.Writer = desk.command("items", "films")
+  codec.field_u64(out, "thumbnail_width", 132)
+  codec.field_u64(out, "thumbnail_height", 90)
+  codec.field_u64(out, "caption_lines", 2)
+  codec.key(out, "items")
+  codec.begin_array(out)
+  var i: u64 = 0
+  loop {
+    if i >= array.len(names) { break }
+    let id: str = str.view(array.borrow(names, i))
+    codec.begin_object(out)
+    codec.field_text(out, "key", id)
+    codec.field_text(out, "label", str.view(film_title(folder, id)))
+    codec.field_text(out, "path", str.view(film_of.within(folder, id, ".png")))
+    codec.end_object(out)
+    i += 1
+  }
+  codec.end_array(out)
+  let sent: result<unit, string> = desk.submit(app, out)
+  write(app, "film_count", str.view(digits(array.len(names))))
+}
+
+fn show_film_on_stage(app: ref<desk.Session>, folder: str, id: str) -> unit effects {alloc, fs.read, net, time} {
+  show(app, "stage_title", false)
+  show(app, "still", false)
+  show(app, "video", true)
+  let sent: result<unit, string> = desk.play(app, "video", str.view(film_of.within(folder, id, ".mp4")))
+  match film_of.load(str.view(film_of.within(folder, id, ".json"))) {
+    some(film) => { write(app, "details", str.view(film_of.summary(film))) }, none => { write(app, "details", id) } }
+  show(app, "details", true)
+}
+
+fn small(file: str) -> string effects {alloc, fs.read} { match files.read_text(file) { ok(v) => text.trim(str.view(v)), err(_) => string.new() } }
+
+// The job folders that still matter: everything but finished films.
+fn read_jobs(places: ref<places_of.Places>) -> array<Job> effects {alloc, fs.meta, fs.read} {
+  var out: array<Job> = array.new()
+  let root: string = string.copy(str.view(struct.borrow(places, field=jobs)))
+  let films: string = string.copy(str.view(struct.borrow(places, field=films)))
+  var names: array<string> = match files.list_dir(str.view(root)) { ok(v) => v, err(_) => { return out } }
+  codec.sort_keys(names)
+  var i: u64 = 0
+  loop {
+    if i >= array.len(names) { break }
+    let id: str = str.view(array.borrow(names, i))
+    let folder: string = path.join(str.view(root), id)
+    let state: string = small(str.view(path.join(str.view(folder), "state")))
+    if str.len(str.view(state)) > 0 and str.view(state) != "done" and str.view(state) != "removed" {
+      let source: string = small(str.view(path.join(str.view(folder), "upscale")))
+      let two: string = small(str.view(path.join(str.view(folder), "join")))
+      if str.len(str.view(source)) > 0 {
+        array.push(out, Job {id: string.copy(id), state: state, kind: "upscale", title: text.concat("Upscale: ", str.view(film_title(str.view(films), str.view(source))))})
+      } else { if str.len(str.view(two)) > 0 {
+        array.push(out, Job {id: string.copy(id), state: state, kind: "join", title: string.copy("Join two films")})
+      } else {
+        let title: string = match film_of.load(str.view(path.join(str.view(folder), "film.json"))) { some(film) => film_of.title(film), none => string.copy(id) }
+        array.push(out, Job {id: string.copy(id), state: state, kind: "film", title: title})
+      } }
+    }
+    i += 1
+  }
+  out
+}
+
+fn state_words(state: str) -> string effects {alloc} {
+  if state == "waiting" { return string.copy("Waiting") }
+  if state == "running" { return string.copy("Being made") }
+  if state == "stopped" { return string.copy("Stopped, can go on") }
+  text.replace(state, "failed ", "Failed: ")
+}
+
+// A text that changes only when the list does, so the list is not rebuilt under the person's hand.
+fn show_jobs(app: ref<desk.Session>, jobs: ref<array<Job>>, before: str) -> string effects {alloc, net, time} {
+  var out: codec.Writer = desk.command("items", "queue")
+  codec.key(out, "items")
+  codec.begin_array(out)
+  var mark: string = string.new()
+  var i: u64 = 0
+  loop {
+    if i >= array.len(jobs) { break }
+    let job: ref<Job> = array.borrow(jobs, i)
+    var label: string = state_words(str.view(struct.borrow(job, field=state)))
+    string.append(label, "  ·  ")
+    string.append(label, str.view(struct.borrow(job, field=title)))
+    codec.begin_object(out)
+    codec.field_text(out, "key", str.view(struct.borrow(job, field=id)))
+    codec.field_text(out, "label", str.view(label))
+    codec.end_object(out)
+    string.append(mark, str.view(struct.borrow(job, field=id)))
+    string.append(mark, str.view(label))
+    i += 1
+  }
+  codec.end_array(out)
+  if str.view(mark) != before { let sent: result<unit, string> = desk.submit(app, out) }
+  mark
+}
+
+fn has(jobs: ref<array<Job>>, state: str) -> option<u64> effects {} {
+  var i: u64 = 0
+  loop {
+    if i >= array.len(jobs) { break }
+    if str.view(struct.borrow(array.borrow(jobs, i), field=state)) == state { return option.some(i) }
+    i += 1
+  }
+  option.none()
+}
+
+// The first film that was stopped or has failed.
+fn standing(jobs: ref<array<Job>>) -> option<u64> effects {} {
+  var i: u64 = 0
+  loop {
+    if i >= array.len(jobs) { break }
+    let state: str = str.view(struct.borrow(array.borrow(jobs, i), field=state))
+    if state != "running" and state != "waiting" { return option.some(i) }
+    i += 1
+  }
+  option.none()
+}
+
+fn find(jobs: ref<array<Job>>, id: str) -> option<u64> effects {} {
+  var i: u64 = 0
+  loop {
+    if i >= array.len(jobs) { break }
+    if str.view(struct.borrow(array.borrow(jobs, i), field=id)) == id { return option.some(i) }
+    i += 1
+  }
+  option.none()
+}
+
+// How far the running job is, from the stage it is in and the drawing's own log.
+fn show_progress(app: ref<desk.Session>, folder: str, kind: str) -> unit effects {alloc, fs.meta, fs.read, net, time} {
+  let stage: string = small(str.view(path.join(folder, "stage")))
+  let name: str = str.view(stage)
+  var line: string = string.copy("Waiting for the graphics card")
+  var part: f64 = 0.0
+  if name == "picture" or name == "first" { line = string.copy("Reading the picture") }
+  if name == "text" { line = string.copy("Reading the text") }
+  if name == "finish" { line = string.copy("Making the pictures and the sound") }
+  if name == "sound" or name == "save" or name == "thumbnail" or name == "size" { line = string.copy("Saving") }
+  if name == "upscale" { line = string.copy("Making the film twice as large") }
+  if name == "join" { line = string.copy("Joining the films") }
+  if name == "finish" or name == "sound" or name == "save" or name == "thumbnail" { part = 0.95 }
+  if name == "draw" and kind == "film" {
+    match film_of.load(str.view(path.join(folder, "film.json"))) {
+      some(film) => {
+        let log: string = proc.tail(str.view(path.join(folder, "draw.log")), 65536)
+        var rows: array<string> = text.lines(str.view(log))
+        var done: u64 = 0
+        var layer: u64 = 0
+        var each: u64 = film_of.step_seconds(film)
+        var i: u64 = 0
+        loop {
+          if i >= array.len(rows) { break }
+          var words: array<string> = text.split(str.view(array.borrow(rows, i)), " ")
+          if array.len(words) >= 4 and str.view(array.borrow(words, 0)) == "step" {
+            match text.parse_u64(str.view(array.borrow(words, 1))) { some(v) => { done = v }, none => {} }
+            match text.parse_u64(str.view(text.trim(str.view(array.borrow(words, 3))))) { some(v) => { each = v }, none => {} }
+            layer = 0
+          }
+          if array.len(words) >= 2 and str.view(array.borrow(words, 0)) == "layer" {
+            match text.parse_u64(str.view(array.borrow(words, 1))) { some(v) => { layer = v + 1 }, none => {} }
+          }
+          i += 1
+        }
+        let total: u64 = film.steps * 40
+        let at: u64 = done * 40 + layer
+        let left: u64 = (if total > at { total - at } else { 0 }) * each / 40 + 100
+        let now: u64 = if done < film.steps { done + 1 } else { film.steps }
+        line = text.concat("Drawing, step ", str.view(digits(now)))
+        string.append(line, " of ")
+        string.append(line, str.view(digits(film.steps)))
+        string.append(line, "  ·  about ")
+        string.append(line, str.view(film_of.spoken(left)))
+        string.append(line, " left")
+        if places_of.there(str.view(path.join(folder, "film.stop"))) { string.append(line, "  ·  stops after this step") }
+        part = 0.03 + 0.9 * real(at) / real(if total == 0 { 1 } else { total })
+      },
+      none => {},
+    }
+  }
+  write(app, "progress_text", str.view(line))
+  show(app, "progress", part > 0.0)
+  let sent: result<unit, string> = desk.set_number(app, "progress", "fraction", part)
+}
+
+// The command that makes the film. `turn` in the settings, when given, is a program that waits for a free graphics card.
+fn plan(places: ref<places_of.Places>, folder: str, program: str) -> proc.Plan effects {alloc, env, fs.meta, fs.read} {
+  var argv: array<string> = array.new()
+  var minutes: u64 = 20
+  var eight: bool = false
+  match film_of.load(str.view(path.join(folder, "film.json"))) {
+    some(film) => { minutes = film_of.estimate(film) / 60 + 10
+      eight = film_of.eight_bits(film) }, none => {} }
+  let d: ref<json.Document> = struct.borrow(places, field=settings)
+  // Joining needs no graphics card, so it does not wait for one.
+  let joins: bool = places_of.there(str.view(path.join(folder, "join")))
+  match json.get(d, 0, if joins { "" } else { "turn" }) {
+    some(list) => {
+      var at: option<u64> = json.first_item(d, list)
+      loop {
+        match at {
+          some(n) => {
+            match json.as_string(d, n) { some(word) => array.push(argv, text.replace(str.view(word), "{minutes}", str.view(digits(minutes)))), none => {} }
+            at = json.next_item(d, list, n)
+          },
+          none => { break },
+        }
+      }
+    },
+    none => {},
+  }
+  array.push(argv, string.copy(program))
+  array.push(argv, "--job")
+  array.push(argv, string.copy(folder))
+  var dirs: array<string> = [path.dirname(str.view(places_of.setting(places, "engine")))]
+  match json.get(d, 0, "runtime_folders") {
+    some(list) => {
+      var at: option<u64> = json.first_item(d, list)
+      loop {
+        match at {
+          some(n) => {
+            match json.as_string(d, n) { some(word) => array.push(dirs, word), none => {} }
+            at = json.next_item(d, list, n)
+          },
+          none => { break },
+        }
+      }
+    },
+    none => {},
+  }
+  var made: proc.Plan = proc.with_path_prefix(proc.plan_in(argv, folder, folder), dirs)
+  made = proc.with_env(made, "AIR_INTEL_ATTENTION_8BIT", if eight { "1" } else { "" })
+  made = proc.with_env(made, "ONEAPI_DEVICE_SELECTOR", "level_zero:gpu")
+  made = proc.with_env(made, "AIR_FFMPEG", str.view(places_of.setting(places, "ffmpeg")))
+  proc.with_env(made, "AIR_FFPROBE", str.view(places_of.setting(places, "ffprobe")))
+}
+
+fn mark(folder: str, name: str, value: str) -> bool effects {alloc, fs.write} { film_of.save(str.view(path.join(folder, name)), value) }
+
+fn add_job(places: ref<places_of.Places>, id: str, name: str, content: str) -> bool effects {alloc, fs.write} {
+  let folder: string = path.join(str.view(struct.borrow(places, field=jobs)), id)
+  match files.mkdirs(str.view(folder)) { ok(_) => {}, err(_) => { return false } }
+  mark(str.view(folder), name, content) and mark(str.view(folder), "state", "waiting")
+}
+
+fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
+    effects {alloc, env, ffi, fs.meta, fs.read, fs.write, io.write, net, process, random, thread, time} {
+  let share: string = string.copy(str.view(struct.borrow(places, field=share)))
+  let films: string = string.copy(str.view(struct.borrow(places, field=films)))
+  let jobs_root: string = string.copy(str.view(struct.borrow(places, field=jobs)))
+  let host: string = path.join(str.view(struct.borrow(places, field=root)), "MAGI-Air-UI.exe")
+  let kept: string = path.join(str.view(struct.borrow(places, field=root)), "data/last.json")
+  let turn_file: string = path.join(str.view(struct.borrow(places, field=root)), "data/worker.lock")
+  var app: desk.Session = match desk.prepare(str.view(host), str.view(path.join(str.view(share), "desktop.ui")), str.view(path.join(str.view(share), "desktop.css"))) {
+    ok(v) => v, err(problem) => { io.ewrite(str.view(problem))
+      return 1 } }
+  var film: film_of.Film = match film_of.load(str.view(kept)) { some(v) => v, none => film_of.fresh() }
+  var answer: i32 = 0
+  // Held outside the scope: the scope waits for a film that is still being made, and the lock must last as long.
+  var held: array<device_lock.Lock> = array.new()
+  task.scope {
+    var hosts: array<task<proc.Exit>> = array.new()
+    var workers: array<task<proc.Exit>> = array.new()
+    array.push(hosts, task.spawn(desk.plan(app), fn=proc.start))
+    match desk.connect(app) {
+      err(problem) => { io.ewrite(str.view(problem))
+        answer = 1 },
+      ok(_) => {
+        var picked: string = string.new()
+        var picked_job: string = string.new()
+        var first_part: string = string.new()
+        var list_mark: string = string.copy("-")
+        var known: array<string> = film_names(str.view(films))
+        var looked: u64 = 0
+        var settled: u64 = clock.start() + 1500000000
+        let k1: result<unit, string> = desk.shortcut(app, "<Control>Return", "generate")
+        show_film(app, film)
+        show_films(app, str.view(films))
+        let lack: string = places_of.missing(places)
+        if str.len(str.view(lack)) > 0 { say(app, str.view(text.concat("A model file is missing: ", str.view(lack)))) } else { say(app, "Ready. Films are kept in the folder films beside this program.") }
+        loop {
+          // Twice a second: follow the running job, start the next one, and show films that have been finished.
+          if clock.elapsed_ms(looked) >= 500 or looked == 0 {
+            looked = clock.start()
+            match tasks.ready_now<proc.Exit>(workers) {
+              some(at) => {
+                let ended: proc.Exit = tasks.join_index<proc.Exit>(workers, at)
+                match array.pop(held) { some(lock) => { device_lock.release(lock) }, none => {} }
+                // A worker that died without a word must not look as if it still ran.
+                var left: array<Job> = read_jobs(places)
+                match has(left, "running") {
+                  some(n) => {
+                    let folder: string = path.join(str.view(jobs_root), str.view(struct.borrow(array.borrow(left, n), field=id)))
+                    let noted: bool = mark(str.view(folder), "state", str.view(text.concat("failed ", str.view(proc.describe(ended)))))
+                  }, none => {} }
+              },
+              none => {},
+            }
+            var jobs: array<Job> = read_jobs(places)
+            if array.len(workers) == 0 {
+              match device_lock.try_acquire_at(str.view(turn_file), 0, "MAGI-Air", "film") {
+                ok(lock) => {
+                  // The lock is free, so nothing runs: a job still marked as running was cut off with its window.
+                  match has(jobs, "running") {
+                    some(n) => {
+                      let folder: string = path.join(str.view(jobs_root), str.view(struct.borrow(array.borrow(jobs, n), field=id)))
+                      let noted: bool = mark(str.view(folder), "state", "stopped")
+                    }, none => {} }
+                  match has(jobs, "waiting") {
+                    some(n) => {
+                      let folder: string = path.join(str.view(jobs_root), str.view(struct.borrow(array.borrow(jobs, n), field=id)))
+                      let cleared: bool = mark(str.view(folder), "stage", "")
+                      let noted: bool = mark(str.view(folder), "state", "running")
+                      array.push(held, lock)
+                      array.push(workers, task.spawn(plan(places, str.view(folder), program), fn=proc.start))
+                    },
+                    none => { device_lock.release(lock) },
+                  }
+                  jobs = read_jobs(places)
+                },
+                err(_) => {},
+              }
+            }
+            list_mark = show_jobs(app, jobs, str.view(list_mark))
+            match has(jobs, "running") {
+              some(n) => {
+                let folder: string = path.join(str.view(jobs_root), str.view(struct.borrow(array.borrow(jobs, n), field=id)))
+                let kind: string = string.copy(str.view(struct.borrow(array.borrow(jobs, n), field=kind)))
+                show_progress(app, str.view(folder), str.view(kind))
+              },
+              none => {
+                write(app, "progress_text", "Ready")
+                show(app, "progress", false)
+              },
+            }
+            var names: array<string> = film_names(str.view(films))
+            if array.len(names) != array.len(known) {
+              show_films(app, str.view(films))
+              let fresh: string = first_new(names, known)
+              if str.len(str.view(fresh)) > 0 {
+                picked = fresh
+                let sent: result<unit, string> = desk.select(app, "films", str.view(picked))
+                show_film_on_stage(app, str.view(films), str.view(picked))
+                say(app, "A new film is ready")
+              }
+              known = names
+            }
+          }
+          var event: json.Document = match desk.next(app, 250) {
+            ok(item) => match item { some(v) => v, none => { continue } },
+            err(problem) => { answer = 1
+              break },
+          }
+          let kind: string = desk.field(event, "event")
+          let id: string = desk.field(event, "id")
+          if str.view(kind) == "close" { break }
+          if str.view(kind) == "error" { say(app, str.view(desk.field(event, "message"))) }
+          if str.view(kind) == "change" {
+            let value: f64 = desk.number(event, "value")
+            let whole: u64 = cast.sat(value)
+            let name: str = str.view(id)
+            if name == "scene" { struct.set(film, plain(str.view(desk.field(event, "value"))), field=scene) }
+            if name == "events" { struct.set(film, plain(str.view(desk.field(event, "value"))), field=events) }
+            if name == "sounds" { struct.set(film, desk.field(event, "value"), field=sounds) }
+            if name == "seed" { match text.parse_u64(str.view(text.trim(str.view(desk.field(event, "value"))))) { some(v) => { struct.set(film, v, field=seed) }, none => {} } }
+            if name == "random" { struct.set(film, desk.boolean(event, "value"), field=random) }
+            if name == "louder" { struct.set(film, desk.boolean(event, "value"), field=louder) }
+            if name == "attention" { struct.set(film, whole, field=attention) }
+            if name == "steps" { struct.set(film, whole, field=steps) }
+            if name == "length" { struct.set(film, length_of(whole), field=seconds) }
+            if name == "lora" {
+              let on: bool = desk.boolean(event, "value")
+              struct.set(film, on, field=lora)
+              struct.set(film, if on { 6 } else { 16 }, field=steps)
+              dial(app, "steps", film.steps)
+            }
+            if name == "size" and whole < 5 {
+              struct.set(film, width_of(whole), field=width)
+              struct.set(film, height_of(whole), field=height)
+              dial(app, "width", film.width)
+              dial(app, "height", film.height)
+            }
+            if name == "width" or name == "height" {
+              // The model draws in blocks of 16.
+              if name == "width" { struct.set(film, (whole + 8) / 16 * 16, field=width) } else { struct.set(film, (whole + 8) / 16 * 16, field=height) }
+              turn(app, "size", size_index(film.width, film.height))
+            }
+            show_estimate(app, film)
+          }
+          var chosen: string = string.new()
+          if str.view(kind) == "drop" and (str.view(id) == "choose_picture" or str.view(id) == "picture_preview") { chosen = desk.field(event, "value") }
+          if str.view(kind) == "dialog" and not desk.boolean(event, "cancelled") {
+            if str.view(id) == "picture" { chosen = desk.field(event, "value") }
+            if str.view(id) == "caption" {
+              match files.read_text(str.view(desk.field(event, "value"))) {
+                ok(source) => { write_lines(app, "scene", str.view(source))
+                  struct.set(film, plain(str.view(source)), field=scene) },
+                err(_) => { say(app, "This file cannot be read as text") } }
+            }
+          }
+          if str.len(str.view(chosen)) > 0 {
+            struct.set(film, chosen, field=picture)
+            show_picture(app, film)
+          }
+          if str.view(id) == "films" and (str.view(kind) == "select" or str.view(kind) == "activate") {
+            picked = desk.field(event, "value")
+            if str.len(str.view(picked)) > 0 { show_film_on_stage(app, str.view(films), str.view(picked)) }
+          }
+          if str.view(id) == "queue" and str.view(kind) == "select" { picked_job = desk.field(event, "value") }
+          if str.view(kind) == "confirm" and str.view(id) == "trash" and desk.boolean(event, "confirmed") and str.len(str.view(picked)) > 0 {
+            let sent: result<unit, string> = desk.clear_video(app, "video")
+            var gone: bool = true
+            var endings: array<string> = [".mp4", ".png", ".json"]
+            var i: u64 = 0
+            loop {
+              if i >= array.len(endings) { break }
+              let file: string = film_of.within(str.view(films), str.view(picked), str.view(array.borrow(endings, i)))
+              if places_of.there(str.view(file)) { match bin.trash_file(str.view(file)) { ok(_) => {}, err(_) => { gone = false } } }
+              i += 1
+            }
+            say(app, if gone { "Moved to the Recycle Bin" } else { "The film could not be moved to the Recycle Bin" })
+            picked = string.new()
+            show(app, "video", false)
+            show(app, "details", false)
+            show(app, "stage_title", true)
+          }
+          if str.view(kind) == "action" {
+            let name: str = str.view(id)
+            if name == "choose_picture" or name == "picture_preview" { let sent: result<unit, string> = desk.dialog(app, "picture", "open", "Choose the first picture", "", "") }
+            if name == "clear_picture" {
+              struct.set(film, string.new(), field=picture)
+              show_picture(app, film)
+            }
+            if name == "open_caption" { let sent: result<unit, string> = desk.dialog(app, "caption", "open", "Choose a text file", "", "") }
+            if name == "new_seed" {
+              struct.set(film, new_seed(), field=seed)
+              write(app, "seed", str.view(digits(film.seed)))
+            }
+            if name == "generate" {
+              let scene: string = text.trim(str.view(struct.borrow(film, field=scene)))
+              let lack: string = places_of.missing(places)
+              if str.len(str.view(lack)) > 0 { say(app, str.view(text.concat("A model file is missing: ", str.view(lack)))) }
+              else { if str.len(str.view(scene)) == 0 { say(app, "Say first what the scene is: who is in it, where, and how it looks") }
+              else {
+                if film.random {
+                  struct.set(film, new_seed(), field=seed)
+                  write(app, "seed", str.view(digits(film.seed)))
+                }
+                let job: string = new_id()
+                struct.set(film, string.copy(str.view(job)), field=id)
+                let content: string = film_of.encode(film)
+                let stored: bool = film_of.save(str.view(kept), str.view(content))
+                if add_job(places, str.view(job), "film.json", str.view(content)) { say(app, str.view(text.concat("On the list. About ", str.view(film_of.spoken(film_of.estimate(film)))))) }
+                else { say(app, "The film could not be put on the list: the folder data cannot be written") }
+                looked = 0
+              } }
+            }
+            if name == "stop" or name == "resume" or name == "remove" {
+              var now: array<Job> = read_jobs(places)
+              // Without a choice in the list: stop means the running film, go on the first that stands still.
+              var at: option<u64> = find(now, str.view(picked_job))
+              if name == "stop" { at = has(now, "running") }
+              if name == "resume" and str.len(str.view(picked_job)) == 0 { at = standing(now) }
+              match at {
+                none => { say(app, if name == "stop" { "Nothing is being made" } else { "Choose a film in the list first" }) },
+                some(n) => {
+                  let folder: string = path.join(str.view(jobs_root), str.view(struct.borrow(array.borrow(now, n), field=id)))
+                  let running: bool = str.view(struct.borrow(array.borrow(now, n), field=state)) == "running"
+                  let drawn: bool = str.view(struct.borrow(array.borrow(now, n), field=kind)) == "film"
+                  if name == "stop" {
+                    if drawn { let noted: bool = mark(str.view(folder), "film.stop", "stop")
+                      say(app, "Stops when this step is done. Nothing is lost.") } else { say(app, "This one runs to its end; it takes only minutes") }
+                  }
+                  if name == "resume" {
+                    if running { say(app, "It is being made already") }
+                    else {
+                      let cleared: result<unit, fs.error> = files.remove(str.view(path.join(str.view(folder), "film.stop")))
+                      let noted: bool = mark(str.view(folder), "state", "waiting")
+                    }
+                  }
+                  if name == "remove" { if running { say(app, "Stop it first") } else { let noted: bool = mark(str.view(folder), "state", "removed") } }
+                },
+              }
+              looked = 0
+            }
+            let on_film: bool = name == "download" or name == "reuse" or name == "continue_film" or name == "join" or name == "upscale" or name == "trash"
+            if on_film and str.len(str.view(picked)) == 0 { say(app, "Choose a film on the right first") }
+            if on_film and str.len(str.view(picked)) > 0 {
+              let movie: string = film_of.within(str.view(films), str.view(picked), ".mp4")
+              if name == "download" {
+                let home: string = match system.home_directory() { some(v) => v, none => string.new() }
+                match files.copy_unique(str.view(movie), str.view(path.join(str.view(home), "Downloads"))) {
+                  ok(file) => { say(app, str.view(text.concat("Saved as ", str.view(file)))) }, err(_) => { say(app, "The film could not be copied to Downloads") } }
+              }
+              if name == "reuse" {
+                match film_of.load(str.view(film_of.within(str.view(films), str.view(picked), ".json"))) {
+                  some(old) => { film = old
+                    struct.set(film, false, field=random)
+                    struct.set(film, string.new(), field=remark)
+                    show_film(app, film)
+                    say(app, "Everything of this film is in the window again") },
+                  none => { say(app, "This film has no saved settings") } }
+              }
+              if name == "continue_film" {
+                let still: string = film_of.within(str.view(struct.borrow(places, field=pictures)), str.view(picked), "-last.png")
+                match proc.check([places_of.setting(places, "ffmpeg"), "-nostdin", "-y", "-loglevel", "error", "-sseof", "-0.3", "-i", string.copy(str.view(movie)), "-update", "1", string.copy(str.view(still))]) {
+                  ok(_) => { struct.set(film, still, field=picture)
+                    show_picture(app, film)
+                    say(app, "The next film begins where this one ends. Write what happens now, then Generate.") },
+                  err(_) => { say(app, "The last picture could not be read") } }
+              }
+              if name == "join" {
+                if str.len(str.view(first_part)) == 0 or str.view(first_part) == str.view(picked) {
+                  first_part = string.copy(str.view(picked))
+                  say(app, "This is the first part. Choose the film that follows, then press Join again.")
+                } else {
+                  var pair: string = text.concat(str.view(first_part), "\n")
+                  string.append(pair, str.view(picked))
+                  if add_job(places, str.view(new_id()), "join", str.view(pair)) { say(app, "The two films are being joined") }
+                  first_part = string.new()
+                  looked = 0
+                }
+              }
+              if name == "upscale" {
+                if add_job(places, str.view(new_id()), "upscale", str.view(picked)) { say(app, "On the list. The original stays as it is.") }
+                looked = 0
+              }
+              if name == "trash" { let sent: result<unit, string> = desk.confirm(app, "trash", "Move this film to the Recycle Bin?", "", "Move", "Keep") }
+            }
+          }
+        }
+        let stored: bool = film_of.save(str.view(kept), str.view(film_of.encode(film)))
+      },
+    }
+    desk.close(app)
+    let closed: option<proc.Exit> = proc.settle(hosts, str.view(struct.borrow(app, field=root)), 2000, 300)
+    // A film that is being made goes on to its end without the window: the scope waits for it, and the next start of the
+    // program finds it on the list.
+  }
+  desk.cleanup(app)
+  answer
+}
+
+pub fn main(args: view<str>) -> i32 effects {alloc, env, ffi, fs.meta, fs.read, fs.write, io.write, net, process, random, thread, time} {
+  if view.len(args) == 3 and view.get(args, 1) == "--job" { return worker.run(view.get(args, 2)) }
+  var places: places_of.Places = match places_of.open() {
+    ok(v) => v, err(problem) => { io.ewrite(str.view(problem))
+      io.ewrite("\n")
+      return 1 } }
+  let program: string = match system.executable_path() { ok(v) => v, err(_) => { return 1 } }
+  window(args, places, str.view(program))
+}

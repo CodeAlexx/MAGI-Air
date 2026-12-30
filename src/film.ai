@@ -1,0 +1,128 @@
+// One film: what the person asked for, and how it is kept on disk. No window and no graphics card here.
+module magi_air.film
+import std.codec as codec
+import std.files as files
+import std.json as json
+import std.path as path
+import std.text as text
+
+pub type Film = struct {
+  id: string, scene: string, events: string, sounds: string, picture: string,
+  width: u64, height: u64, seconds: u64, steps: u64, seed: u64,
+  random: bool, lora: bool, attention: u64, louder: bool, remark: string
+}
+
+pub fn fresh() -> Film effects {alloc} {
+  Film {id: string.new(), scene: string.new(), events: string.new(), sounds: string.new(), picture: string.new(),
+    width: 960, height: 480, seconds: 15, steps: 6, seed: 42, random: true, lora: true, attention: 0, louder: true, remark: string.new()}
+}
+
+/// Pictures of a film: 12.5 a second, always 1 + 4 k.
+pub fn pictures(seconds: u64) -> u64 effects {} { 1 + (seconds * 25 + 7) / 8 * 4 }
+
+/// The 8-bit way of drawing: 0 chooses by length (from 15 s on), 1 always, 2 never.
+pub fn eight_bits(film: ref<Film>) -> bool effects {} { film.attention == 1 or (film.attention == 0 and film.seconds >= 15) }
+
+/// Cells the model draws at once; time and memory follow them.
+pub fn cells(film: ref<Film>) -> u64 effects {} { film.width / 16 * (film.height / 16) * ((pictures(film.seconds) - 1) / 4 + 1) }
+
+/// The longest film drawn on this card so far was 30 s at 896 x 512.
+pub fn most_cells() -> u64 effects {} { 171000 }
+
+/// Seconds for one step, fitted to films measured on an Arc Pro B70 (5 s, 15 s and 30 s).
+pub fn step_seconds(film: ref<Film>) -> u64 effects {} {
+  let n: f64 = cast.float(cells(film))
+  let whole: f64 = 26.0 + 0.00079 * n + 0.00000001714 * n * n
+  cast.sat(if eight_bits(film) or film.seconds < 15 { whole } else { whole * 1.2 })
+}
+
+pub fn estimate(film: ref<Film>) -> u64 effects {} { step_seconds(film) * film.steps + 140 }
+
+/// A length of time as a person says it.
+pub fn spoken(seconds: u64) -> string effects {alloc} {
+  if seconds < 90 { return text.concat(string.from_int(cast.sat(seconds)), " seconds") }
+  let minutes: u64 = (seconds + 30) / 60
+  if minutes < 90 { return text.concat(string.from_int(cast.sat(minutes)), " minutes") }
+  var out: string = string.from_int(cast.sat(minutes / 60))
+  string.append(out, " h ")
+  string.append(out, str.view(string.from_int(cast.sat(minutes % 60))))
+  string.append(out, " min")
+  out
+}
+
+pub fn encode(film: ref<Film>) -> string effects {alloc} {
+  var w: codec.Writer = codec.writer()
+  codec.begin_object(w)
+  codec.field_text(w, "id", str.view(struct.borrow(film, field=id)))
+  codec.field_text(w, "scene", str.view(struct.borrow(film, field=scene)))
+  codec.field_text(w, "events", str.view(struct.borrow(film, field=events)))
+  codec.field_text(w, "sounds", str.view(struct.borrow(film, field=sounds)))
+  codec.field_text(w, "picture", str.view(struct.borrow(film, field=picture)))
+  codec.field_u64(w, "width", film.width)
+  codec.field_u64(w, "height", film.height)
+  codec.field_u64(w, "seconds", film.seconds)
+  codec.field_u64(w, "steps", film.steps)
+  codec.field_u64(w, "seed", film.seed)
+  codec.field_bool(w, "random", film.random)
+  codec.field_bool(w, "lora", film.lora)
+  codec.field_u64(w, "attention", film.attention)
+  codec.field_bool(w, "louder", film.louder)
+  codec.field_text(w, "remark", str.view(struct.borrow(film, field=remark)))
+  codec.end_object(w)
+  match codec.finish(w) { ok(value) => value, err(_) => string.copy("{}") }
+}
+
+fn words(d: ref<json.Document>, name: str) -> string effects {alloc} {
+  match json.get(d, 0, name) { some(n) => match json.as_string(d, n) { some(v) => v, none => string.new() }, none => string.new() }
+}
+fn count(d: ref<json.Document>, name: str, other: u64) -> u64 effects {alloc} {
+  match json.get(d, 0, name) { some(n) => match json.as_u64(d, n) { some(v) => v, none => other }, none => other }
+}
+fn flag(d: ref<json.Document>, name: str, other: bool) -> bool effects {alloc} {
+  match json.get(d, 0, name) { some(n) => match json.as_bool(d, n) { some(v) => v, none => other }, none => other }
+}
+
+pub fn decode(source: str) -> option<Film> effects {alloc} {
+  var d: json.Document = match json.parse(source) { ok(value) => value, err(_) => { return option.none() } }
+  option.some(Film {id: words(d, "id"), scene: words(d, "scene"), events: words(d, "events"), sounds: words(d, "sounds"),
+    picture: words(d, "picture"), width: count(d, "width", 960), height: count(d, "height", 480), seconds: count(d, "seconds", 15),
+    steps: count(d, "steps", 6), seed: count(d, "seed", 42), random: flag(d, "random", true), lora: flag(d, "lora", true),
+    attention: count(d, "attention", 0), louder: flag(d, "louder", true), remark: words(d, "remark")})
+}
+
+pub fn load(file: str) -> option<Film> effects {alloc, fs.read} {
+  match files.read_text(file) { ok(source) => decode(str.view(source)), err(_) => option.none() }
+}
+
+pub fn save(file: str, content: str) -> bool effects {alloc, fs.write} {
+  match files.write_atomic(file, text.concat(file, ".part"), content) { ok(_) => true, err(_) => false }
+}
+
+/// A short name for lists: the first words of what happens, or of the scene.
+pub fn title(film: ref<Film>) -> string effects {alloc} {
+  let events: string = text.trim(str.view(struct.borrow(film, field=events)))
+  let source: string = if str.len(events) > 0 { events } else { text.trim(str.view(struct.borrow(film, field=scene))) }
+  var rows: array<string> = text.lines(str.view(source))
+  var out: string = string.copy(str.view(struct.borrow(film, field=remark)))
+  if str.len(str.view(out)) > 0 { string.append(out, ": ") }
+  if array.len(rows) == 0 { string.append(out, "Film") } else { string.append(out, str.view(text.truncate(str.view(array.borrow(rows, 0)), 60))) }
+  out
+}
+
+/// What a finished film was made with, in one line.
+pub fn summary(film: ref<Film>) -> string effects {alloc} {
+  var out: string = string.copy(str.view(struct.borrow(film, field=remark)))
+  if str.len(str.view(out)) > 0 { string.append(out, " from  ") }
+  string.append(out, str.view(string.from_int(cast.sat(film.width))))
+  string.append(out, " × ")
+  string.append(out, str.view(string.from_int(cast.sat(film.height))))
+  string.append(out, "  ·  ")
+  string.append(out, str.view(string.from_int(cast.sat(film.seconds))))
+  string.append(out, " s  ·  ")
+  string.append(out, str.view(string.from_int(cast.sat(film.steps))))
+  string.append(out, " steps  ·  seed ")
+  string.append(out, str.view(string.from_int(cast.sat(film.seed))))
+  out
+}
+
+pub fn within(folder: str, id: str, ending: str) -> string effects {alloc} { path.join(folder, text.concat(id, ending)) }

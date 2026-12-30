@@ -1,0 +1,9 @@
+engine/
+films/
+data/
+build/
+AIR/
+AIR
+*.exe
+*.dll
+__pycache__/

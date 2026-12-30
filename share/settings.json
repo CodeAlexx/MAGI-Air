@@ -1,0 +1,17 @@
+{
+  "engine": "C:/MAGI-Air/engine/magi-engine.exe",
+  "encoder": "E:/Models/MAGI-2-rest/Qwen3.5-27B-int8/text_encoders/qwen3.5_27b_int8_convrot.safetensors",
+  "tokenizer": "E:/Models/MAGI-2-rest/Qwen3.5-27B-int8/air-tokenizer",
+  "model": "E:/Models/MAGI-2-ComfyUI/w4a8_sharded/model.safetensors.index.json",
+  "lora": "C:/MAGI-Air/engine/fast-6-steps.safetensors",
+  "picture_encoder": "E:/Models/MAGI-2-rest/wan22",
+  "picture_decoder": "E:/Models/MAGI-2-rest/turbo_vae/model.safetensors",
+  "sound_decoder": "E:/Models/MAGI-2-rest/ear_vae/ear_vae_44k_decoder.safetensors",
+  "sound_numbers": "E:/Models/MAGI-2-rest/audio_latent_stats.safetensors",
+  "ffmpeg": "C:/MAGI-Air/engine/ffmpeg.exe",
+  "ffprobe": "C:/MAGI-Air/engine/ffprobe.exe",
+  "upscaler": "C:/MAGI-Air/engine/kandinsky6-upscale.exe",
+  "upscale_model": "E:/Models/Kandinsky-6.0-VSR-distilled2steps-5s-Diffusers",
+  "runtime_folders": ["C:/Program Files (x86)/Intel/oneAPI/2026.0/bin"],
+  "turn": ["C:/Users/Alexn/AppData/Local/Programs/Python/Python313/python.exe", "C:/AIR-worktrees/_b70-tools/gpu.py", "MAGI-Air", "--first", "--minutes", "{minutes}", "--"]
+}

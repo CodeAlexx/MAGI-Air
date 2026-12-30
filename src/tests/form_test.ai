@@ -1,0 +1,21 @@
+module magi_air.tests.form_test
+import std.text as text
+import "../film.ai" as film_of
+import "../form.ai" as form
+pub fn main(args: view<str>) -> i32 effects {alloc, io.write} {
+  var film: film_of.Film = film_of.fresh()
+  struct.set(film, "A small robot in a rainy garden at dusk, warm lamp light.", field=scene)
+  struct.set(film, "The robot looks up.\n\nIt says: “Hello, little one.”\nA leaf falls on its head.", field=events)
+  struct.set(film, "soft rain", field=sounds)
+  io.write(str.view(form.caption(film)))
+  io.write(str.view(string.from_int(cast.sat(film_of.pictures(5)))))
+  io.write(" ")
+  io.write(str.view(string.from_int(cast.sat(film_of.pictures(15)))))
+  io.write(" ")
+  io.write(str.view(string.from_int(cast.sat(film_of.pictures(30)))))
+  io.write(" ")
+  io.write(str.view(string.from_int(cast.sat(film_of.estimate(film)))))
+  io.write("\n")
+  match film_of.decode(str.view(film_of.encode(film))) { some(b) => { io.write(if str.view(film_of.encode(b)) == str.view(film_of.encode(film)) { "same\n" } else { "DIFFERENT\n" }) }, none => { io.write("UNREADABLE\n") } }
+  0
+}
