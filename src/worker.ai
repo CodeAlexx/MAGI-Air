@@ -3,6 +3,7 @@
 // being done) and a log for each stage; `film.stop` ends the drawing after the step it is in.
 module magi_air.worker
 import std.files as files
+import std.math as math
 import std.path as path
 import std.process as proc
 import std.text as text
@@ -62,6 +63,11 @@ fn make(places: ref<places_of.Places>, folder: str) -> result<bool, string> effe
   if not film_of.save(str.view(caption), str.view(form.caption(film))) { return result.err(string.copy("the job folder cannot be written")) }
   let begins: string = path.join(folder, "first.safetensors")
   let picture: string = string.copy(str.view(struct.borrow(film, field=picture)))
+  let held: u64 = film_of.held(film)
+  if held > 0 and not places_of.there(str.view(begins)) {
+    let _ = try stage(folder, "first", [string.copy(str.view(engine)), "last", string.copy(str.view(picture)), digits(held), digits(film.width), digits(film.height), places_of.setting(places, "picture_encoder"),
+      string.copy(str.view(begins)), places_of.setting(places, "sound_decoder"), places_of.setting(places, "sound_numbers")])
+  }
   if str.len(str.view(picture)) > 0 and not places_of.there(str.view(begins)) {
     let fitted: string = path.join(folder, "first.png")
     var fit: string = text.concat(digits(film.width), ":")
@@ -70,7 +76,15 @@ fn make(places: ref<places_of.Places>, folder: str) -> result<bool, string> effe
     string.append(filter, ":force_original_aspect_ratio=increase:flags=lanczos,crop=")
     string.append(filter, str.view(fit))
     string.append(filter, ",format=rgb24")
-    try stage(folder, "picture", [string.copy(str.view(ffmpeg)), "-nostdin", "-y", "-loglevel", "error", "-i", picture, "-vf", filter, "-frames:v", "1", string.copy(str.view(fitted))])
+    var take: array<string> = [string.copy(str.view(ffmpeg)), "-nostdin", "-y", "-loglevel", "error"]
+    if film_of.goes_on(film) {
+      array.push(take, "-sseof")
+      array.push(take, "-0.3")
+    }
+    // Of a film every picture up to its end is written over the one before; of a picture there is only one.
+    var rest: array<string> = ["-i", picture, "-vf", filter, "-update", "1", string.copy(str.view(fitted))]
+    add_all(take, rest)
+    try stage(folder, "picture", take)
     let _ = try stage(folder, "first", [string.copy(str.view(engine)), "first", fitted, digits(film.width), digits(film.height), places_of.setting(places, "picture_encoder"), string.copy(str.view(begins))])
   }
   // The references: the text is read together with them, and the drawing sees and hears them in every step.
@@ -112,7 +126,7 @@ fn make(places: ref<places_of.Places>, folder: str) -> result<bool, string> effe
     let _ = try stage(folder, "references", look)
   }
   let prefix: string = path.join(folder, "film")
-  var draw: array<string> = [string.copy(str.view(engine)), "draw", places_of.setting(places, "model"), digits(film.steps), digits(film_of.pictures(film.seconds, film.fast)),
+  var draw: array<string> = [string.copy(str.view(engine)), "draw", places_of.setting(places, "model"), digits(film.steps), digits(film_of.drawn(film)),
     digits(film.height), digits(film.width), digits(film.seed), string.copy(str.view(prefix))]
   // Several films at once: the same words for each; the engine gives every one the next seed and reads the model only once for all.
   let copies: u64 = film_of.copies(film)
@@ -173,13 +187,25 @@ fn finished(places: ref<places_of.Places>, folder: str, wish: ref<film_of.Film>,
     places_of.setting(places, "sound_numbers"), string.copy(str.view(raw))])
   let movie: string = film_of.within(str.view(films), id, ".mp4")
   var up: f64 = 0.0
-  if wish.louder {
+  // A film that goes on keeps the loudness of the one before.
+  let held: u64 = film_of.held(wish)
+  if wish.louder and held == 0 {
     try stage(folder, "sound", [string.copy(str.view(ffmpeg)), "-nostdin", "-i", string.copy(str.view(raw)), "-af", "volumedetect", "-vn", "-f", "null", "-"])
     up = lift(str.view(path.join(folder, "sound.log")))
   }
   var gain: string = text.concat("volume=", str.view(string.from_float(up)))
   string.append(gain, "dB")
-  try stage(folder, "save", [string.copy(str.view(ffmpeg)), "-nostdin", "-y", "-loglevel", "error", "-i", raw, "-c:v", "copy", "-af", gain, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", string.copy(str.view(movie))])
+  if held == 0 {
+    let _ = try stage(folder, "save", [string.copy(str.view(ffmpeg)), "-nostdin", "-y", "-loglevel", "error", "-i", raw, "-c:v", "copy", "-af", gain, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", string.copy(str.view(movie))])
+  } else {
+    // The held moment is in the film before already: this one begins with the picture after it.
+    var cut: string = text.concat("[0:v]trim=start_frame=", str.view(digits(held)))
+    string.append(cut, ",setpts=PTS-STARTPTS[v];[0:a]atrim=start=")
+    string.append(cut, str.view(string.from_float(cast.float(held) / 12.5)))
+    string.append(cut, ",asetpts=PTS-STARTPTS[w]")
+    let _ = try stage(folder, "save", [string.copy(str.view(ffmpeg)), "-nostdin", "-y", "-loglevel", "error", "-i", raw, "-filter_complex", cut, "-map", "[v]", "-map", "[w]", "-c:v", "libx264", "-crf", "14", "-preset", "slow", "-pix_fmt", "yuv420p",
+      "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", string.copy(str.view(movie))])
+  }
   try thumbnail(places, folder, id)
   var kept: film_of.Film = match film_of.decode(str.view(film_of.encode(wish))) { some(v) => v, none => film_of.fresh() }
   struct.set(kept, string.copy(id), field=id)
@@ -204,6 +230,63 @@ fn upscale(places: ref<places_of.Places>, folder: str, id: str, from: str) -> re
   keep(places, id, from, "Twice as large")
 }
 
+fn sixteens(value: f64) -> u64 effects {} {
+  let n: u64 = cast.sat(value / 16.0 + 0.5)
+  if n < 2 { 32 } else { n * 16 }
+}
+
+// MAGI's own upscaler: the film is read back in, drawn anew 2.125 times as large with 25 pictures a second, and gets its own sound again.
+// It is made for films of 896 x 512; any other is read in at about that size.
+fn refine(places: ref<places_of.Places>, folder: str, id: str, from: str) -> result<bool, string> effects {alloc, fs.meta, fs.read, fs.write, process} {
+  let films: string = string.copy(str.view(struct.borrow(places, field=films)))
+  let source: string = film_of.within(str.view(films), from, ".mp4")
+  let engine: string = places_of.setting(places, "engine")
+  try stage(folder, "size", [places_of.setting(places, "ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", string.copy(str.view(source))])
+  let shape: string = text.trim(str.view(proc.tail(str.view(path.join(folder, "size.log")), 100)))
+  var sides: array<string> = text.split(str.view(shape), "x")
+  if array.len(sides) != 2 { return result.err(string.copy("the film's size could not be read")) }
+  let wide: f64 = match text.parse_f64(str.view(array.borrow(sides, 0))) { some(v) => v, none => { return result.err(string.copy("the film's size could not be read")) } }
+  let high: f64 = match text.parse_f64(str.view(array.borrow(sides, 1))) { some(v) => v, none => { return result.err(string.copy("the film's size could not be read")) } }
+  let area: f64 = wide * high
+  // 960 x 480 and 896 x 512 stay as they are; at much smaller sizes the refiner draws double edges on what moves
+  let shrink: f64 = if area > 470000.0 or area < 420000.0 { math.sqrt(458752.0 / area) } else { 1.0 }
+  let w: u64 = sixteens(wide * shrink)
+  let h: u64 = sixteens(high * shrink)
+  let read: string = path.join(folder, "read.safetensors")
+  if not places_of.there(str.view(read)) {
+    let _ = try stage(folder, "read", [string.copy(str.view(engine)), "read", string.copy(str.view(source)), digits(w), digits(h), places_of.setting(places, "picture_encoder"), string.copy(str.view(read))])
+  }
+  let words: string = path.join(folder, "text.safetensors")
+  let against: string = path.join(folder, "against.safetensors")
+  if not places_of.there(str.view(words)) or not places_of.there(str.view(against)) {
+    let caption: string = path.join(folder, "caption.txt")
+    var film: film_of.Film = match film_of.load(str.view(film_of.within(str.view(films), from, ".json"))) { some(v) => v, none => film_of.fresh() }
+    if not film_of.save(str.view(caption), str.view(form.caption(film))) { return result.err(string.copy("the job folder cannot be written")) }
+    let _ = try stage(folder, "text", [places_of.setting(places, "refiner_words"), places_of.setting(places, "encoder"), places_of.setting(places, "tokenizer"), caption,
+      string.copy(str.view(words)), string.copy(str.view(against))])
+  }
+  let fine: string = path.join(folder, "refined.safetensors")
+  if not places_of.there(str.view(fine)) {
+    match stage(folder, "refine", [places_of.setting(places, "refiner"), places_of.setting(places, "refiner_model"), string.copy(str.view(read)),
+        digits(sixteens(cast.float(h) * 2.125)), digits(sixteens(cast.float(w) * 2.125)), "42", string.copy(str.view(words)), string.copy(str.view(against)), string.copy(str.view(fine)),
+        "lora", places_of.setting(places, "refiner_lora")]) {
+      ok(_) => {},
+      err(problem) => { return if text.contains(str.view(problem), "stopped as asked") { result.ok(false) } else { result.err(problem) } },
+    }
+  }
+  let raw: string = path.join(folder, "raw.mp4")
+  try stage(folder, "finish", [engine, "finish", string.copy(str.view(fine)), places_of.setting(places, "picture_decoder"), places_of.setting(places, "sound_decoder"),
+    places_of.setting(places, "sound_numbers"), string.copy(str.view(raw)), "25"])
+  try stage(folder, "save", [places_of.setting(places, "ffmpeg"), "-nostdin", "-y", "-loglevel", "error", "-i", raw, "-i", source, "-map", "0:v:0", "-map", "1:a:0?",
+    "-c", "copy", "-shortest", "-movflags", "+faststart", film_of.within(str.view(films), id, ".mp4")])
+  try thumbnail(places, folder, id)
+  let gone1: result<unit, fs.error> = files.remove(str.view(read))
+  let gone2: result<unit, fs.error> = files.remove(str.view(words))
+  let gone3: result<unit, fs.error> = files.remove(str.view(against))
+  let gone4: result<unit, fs.error> = files.remove(str.view(fine))
+  keep(places, id, from, "MAGI refiner, 25 pictures a second")
+}
+
 // The settings come last: a film without them is not shown yet.
 fn keep(places: ref<places_of.Places>, id: str, from: str, remark: str) -> result<bool, string> effects {alloc, fs.read, fs.write} {
   let films: string = string.copy(str.view(struct.borrow(places, field=films)))
@@ -219,11 +302,16 @@ fn joined(places: ref<places_of.Places>, folder: str, id: str, one: str, two: st
   let size: string = places_of.setting(places, "ffprobe")
   try stage(folder, "size", [size, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", film_of.within(str.view(films), one, ".mp4")])
   let shape: string = text.replace(str.view(text.trim(str.view(proc.tail(str.view(path.join(folder, "size.log")), 100)))), "x", ":")
-  // Both parts in the size of the first; short fades take the click out of the cut.
+  // Both parts in the size of the first; short fades take the click out of the cut. Where the second goes on from the first there is no cut.
+  let follows: bool = match film_of.load(str.view(film_of.within(str.view(films), two, ".json"))) {
+    some(film) => film_of.held(film) > 0 and str.view(path.basename(str.view(struct.borrow(film, field=picture)))) == str.view(text.concat(one, ".mp4")),
+    none => false,
+  }
   var graph: string = text.concat("[1:v]scale=", str.view(shape))
-  string.append(graph, ":flags=lanczos,setsar=1[b];[0:v]setsar=1[a];[0:a]areverse,afade=t=in:d=0.2,areverse[s];[1:a]afade=t=in:d=0.12[t];[a][s][b][t]concat=n=2:v=1:a=1[v][w]")
+  string.append(graph, ":flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp:out_color_matrix=bt709:out_range=tv,setsar=1[b];[0:v]scale=flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp:out_color_matrix=bt709:out_range=tv,setsar=1[a];[0:a]areverse,afade=t=in:d=0.2,areverse[s];[1:a]afade=t=in:d=0.12[t];[a][s][b][t]concat=n=2:v=1:a=1[v][w]")
+  if follows { graph = text.replace(str.view(text.replace(str.view(graph), "afade=t=in:d=0.2", "afade=t=in:d=0.005")), "afade=t=in:d=0.12", "afade=t=in:d=0.005") }
   try stage(folder, "join", [places_of.setting(places, "ffmpeg"), "-nostdin", "-y", "-loglevel", "error", "-i", film_of.within(str.view(films), one, ".mp4"), "-i", film_of.within(str.view(films), two, ".mp4"),
-    "-filter_complex", graph, "-map", "[v]", "-map", "[w]", "-c:v", "libx264", "-crf", "16", "-preset", "slow", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+    "-filter_complex", graph, "-map", "[v]", "-map", "[w]", "-c:v", "libx264", "-crf", "16", "-preset", "slow", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
     film_of.within(str.view(films), id, ".mp4")])
   try thumbnail(places, folder, id)
   keep(places, id, one, "Joined")
@@ -233,6 +321,9 @@ fn work(places: ref<places_of.Places>, folder: str) -> result<bool, string> effe
   let id: string = path.basename(folder)
   match files.read_text(str.view(path.join(folder, "upscale"))) {
     ok(from) => { return upscale(places, folder, str.view(id), str.view(text.trim(str.view(from)))) }, err(_) => {},
+  }
+  match files.read_text(str.view(path.join(folder, "refine_from"))) {
+    ok(from) => { return refine(places, folder, str.view(id), str.view(text.trim(str.view(from)))) }, err(_) => {},
   }
   match files.read_text(str.view(path.join(folder, "join"))) {
     ok(pair) => {

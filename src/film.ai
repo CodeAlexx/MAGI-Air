@@ -87,6 +87,20 @@ pub fn refusal(film: ref<Film>, more: ref<Reference>) -> string effects {alloc} 
 /// Drawn pictures of a film: 12.5 a second, always 1 + 4 k. At 25 a second the finished film shows its last picture twice.
 pub fn pictures(seconds: u64, fast: bool) -> u64 effects {} { if fast { 1 + (seconds * 25 + 1) / 4 * 4 } else { 1 + (seconds * 25 + 7) / 8 * 4 } }
 
+/// Whether this film goes on from another one: then `picture` is that film's file.
+pub fn goes_on(film: ref<Film>) -> bool effects {alloc} {
+  let file: str = str.view(struct.borrow(film, field=picture))
+  if str.len(file) == 0 { return false }
+  match kind_of(file) { Film => true, Picture => false, Sound => false }
+}
+
+/// Pictures of the film before that are held at the beginning, so that movement and sound go on; they are cut off again in the end.
+/// At 25 a second only the last picture is taken over.
+pub fn held(film: ref<Film>) -> u64 effects {alloc} { if goes_on(film) and not film.fast { 17 } else { 0 } }
+
+/// Drawn pictures with the held ones.
+pub fn drawn(film: ref<Film>) -> u64 effects {alloc} { pictures(film.seconds, film.fast) + (if held(film) > 0 { held(film) - 1 } else { 0 }) }
+
 /// So many films at once, at least one.
 pub fn copies(film: ref<Film>) -> u64 effects {} { if film.together == 0 { 1 } else { film.together } }
 
@@ -96,7 +110,7 @@ pub fn eight_bits(film: ref<Film>) -> bool effects {} { film.attention == 1 or (
 /// Cells the model works on for one film; time and memory follow them. A reference picture has about 4,000, a reference film 1,800 for
 /// every third of a second, a sound 43 a second.
 pub fn cells(film: ref<Film>) -> u64 effects {alloc} {
-  var sum: u64 = film.width / 16 * (film.height / 16) * ((pictures(film.seconds, film.fast) - 1) / 4 + 1)
+  var sum: u64 = film.width / 16 * (film.height / 16) * ((drawn(film) - 1) / 4 + 1)
   var all: array<Reference> = references(film)
   var i: u64 = 0
   loop {

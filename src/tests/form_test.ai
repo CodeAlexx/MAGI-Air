@@ -16,6 +16,14 @@ pub fn main(args: view<str>) -> i32 effects {alloc, io.write} {
   io.write(" ")
   io.write(str.view(string.from_int(cast.sat(film_of.estimate(film)))))
   io.write("\n")
+  // A film that goes on from another one: a held moment first, everything else later by it.
+  struct.set(film, "D:/films/before.mp4", field=picture)
+  struct.set(film, 5, field=seconds)
+  io.write(str.view(form.caption(film)))
+  io.write(str.view(string.from_int(cast.sat(film_of.drawn(film)))))
+  io.write(" of ")
+  io.write(str.view(string.from_int(cast.sat(film_of.pictures(5, false)))))
+  io.write("\n")
   match film_of.decode(str.view(film_of.encode(film))) { some(b) => { io.write(if str.view(film_of.encode(b)) == str.view(film_of.encode(film)) { "same\n" } else { "DIFFERENT\n" }) }, none => { io.write("UNREADABLE\n") } }
   0
 }

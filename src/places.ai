@@ -34,7 +34,15 @@ pub fn there(file: str) -> bool effects {fs.meta} { match files.exists(file) { o
 
 /// The first model file that is missing, or an empty string.
 pub fn missing(places: ref<Places>) -> string effects {alloc, fs.meta} {
-  var names: array<string> = ["engine", "encoder", "encoder_eyes", "tokenizer", "model", "lora", "picture_encoder", "picture_decoder", "sound_decoder", "sound_numbers", "ffmpeg"]
+  lacking(places, ["engine", "encoder", "encoder_eyes", "tokenizer", "model", "lora", "picture_encoder", "picture_decoder", "sound_decoder", "sound_numbers", "ffmpeg"])
+}
+
+pub fn missing_refiner(places: ref<Places>) -> string effects {alloc, fs.meta} {
+  lacking(places, ["refiner", "refiner_words", "refiner_model", "refiner_lora"])
+}
+
+fn lacking(places: ref<Places>, wanted: array<string> own) -> string effects {alloc, fs.meta} {
+  var names: array<string> = wanted
   var i: u64 = 0
   loop {
     if i >= array.len(names) { break }

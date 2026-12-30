@@ -98,6 +98,8 @@ pub fn caption(film: ref<film_of.Film>) -> string effects {alloc} {
   }
   var rows: array<string> = beats(str.view(struct.borrow(film, field=events)), str.view(scene))
   let sounds: string = text.replace(str.view(text.trim(str.view(struct.borrow(film, field=sounds)))), "\n", " ")
+  // A film that goes on begins with a moment of the one before.
+  let late: u64 = if film_of.held(film) > 0 { 14 } else { 0 }
   let tenths: u64 = film.seconds * 10
   let first: bool = str.len(str.view(struct.borrow(film, field=picture))) > 0
   var speech: bool = false
@@ -112,7 +114,7 @@ pub fn caption(film: ref<film_of.Film>) -> string effects {alloc} {
   }
   var out: string = string.copy("# global_layer\n\n")
   field(out, "context", str.view(scene))
-  var story: string = text.concat("A ", str.view(string.from_int(cast.sat(film.seconds))))
+  var story: string = text.concat("A ", str.view(string.from_int(cast.sat(film.seconds + (if late > 0 { 1 } else { 0 })))))
   put(story, "-second continuous shot. ")
   put(story, str.view(scene))
   if str.view(all) != str.view(scene) {
@@ -125,23 +127,31 @@ pub fn caption(film: ref<film_of.Film>) -> string effects {alloc} {
   else { field(out, "ambience", "Natural sound of the place and of everything that moves in it.") }
   if speech { put(out, "\n### dialogue\n\nlanguage:English\n") }
   put(out, "\n## video_metadata\n\n")
-  field(out, "duration", str.view(text.concat(string.from_int(cast.sat(film.seconds)), ".0")))
+  var whole: string = string.from_int(cast.sat((tenths + late) / 10))
+  put(whole, ".")
+  put(whole, str.view(string.from_int(cast.sat((tenths + late) % 10))))
+  field(out, "duration", str.view(whole))
   field(out, "aspect_ratio", str.view(shape(film.width, film.height)))
   put(out, "\n## lighting_baseline\n\nconditions:Stable exposure for the whole clip.\n")
   put(out, "\n## camera_cinematography\n\noverall_camera_style:one continuous, steady shot\n")
   put(out, "\n# dynamic_layer\n\n## timeline_segments\n")
+  if late > 0 {
+    put(out, "\n### timeline_segments1\n\n#### segment_basic_info\n\n")
+    field(out, "timestamp_range", str.view(span(0, late)))
+    field(out, "segment_description", "The movement and the sound of the given opening moment go on without a break.")
+  }
   i = 0
   loop {
     if i >= array.len(rows) { break }
-    let from: u64 = tenths * i / array.len(rows)
-    let to: u64 = tenths * (i + 1) / array.len(rows)
+    let from: u64 = late + tenths * i / array.len(rows)
+    let to: u64 = late + tenths * (i + 1) / array.len(rows)
     let row: str = str.view(array.borrow(rows, i))
     put(out, "\n### timeline_segments")
-    put(out, str.view(string.from_int(cast.sat(i + 1))))
+    put(out, str.view(string.from_int(cast.sat(i + (if late > 0 { 2 } else { 1 })))))
     put(out, "\n\n#### segment_basic_info\n\n")
     field(out, "timestamp_range", str.view(span(from, to)))
     field(out, "segment_description", row)
-    if i == 0 and first { put(out, "\n##### camera_delta\n\ncomposition:The opening frame is exactly the given picture.\n") }
+    if i == 0 and first and late == 0 { put(out, "\n##### camera_delta\n\ncomposition:The opening frame is exactly the given picture.\n") }
     let said: string = quoted(row)
     if str.len(str.view(said)) > 0 {
       put(out, "\n#### audio\n\n##### dialogue_lines\n\n###### dialogue_lines1\n\n")

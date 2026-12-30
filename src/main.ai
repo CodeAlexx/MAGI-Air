@@ -77,12 +77,21 @@ fn show_estimate(app: ref<desk.Session>, film: ref<film_of.Film>) -> unit effect
   write(app, "estimate", str.view(line))
 }
 
-fn show_picture(app: ref<desk.Session>, film: ref<film_of.Film>) -> unit effects {alloc, net, time} {
-  let file: str = str.view(struct.borrow(film, field=picture))
+// The last picture of a film, made once: it stands for the film the next one goes on from.
+fn last_picture(places: ref<places_of.Places>, movie: str) -> string effects {alloc, fs.meta, process} {
+  let still: string = film_of.within(str.view(struct.borrow(places, field=pictures)), str.view(path.stem(movie)), "-last.png")
+  if places_of.there(str.view(still)) { return still }
+  match proc.check([places_of.setting(places, "ffmpeg"), "-nostdin", "-y", "-loglevel", "error", "-sseof", "-0.3", "-i", string.copy(movie), "-update", "1", string.copy(str.view(still))]) { ok(_) => still, err(_) => string.new() }
+}
+
+fn show_picture(app: ref<desk.Session>, places: ref<places_of.Places>, film: ref<film_of.Film>) -> unit effects {alloc, fs.meta, net, process, time} {
+  let still: string = if film_of.goes_on(film) { last_picture(places, str.view(struct.borrow(film, field=picture))) } else { string.copy(str.view(struct.borrow(film, field=picture))) }
+  let file: str = str.view(still)
   let some_file: bool = str.len(file) > 0
   let sent: result<unit, string> = desk.picture(app, "picture_preview", file)
   show(app, "picture_preview", some_file)
-  if some_file { write(app, "choose_picture", str.view(path.basename(file))) } else { write(app, "choose_picture", "Choose or drop a picture") }
+  if film_of.goes_on(film) { write(app, "choose_picture", if film.fast { "Goes on from the last picture of a film" } else { "Goes on from a film" }) }
+  else if some_file { write(app, "choose_picture", str.view(path.basename(file))) } else { write(app, "choose_picture", "Choose or drop a picture") }
 }
 
 // The references with the names the prompt uses for them; the first four pictures are shown.
@@ -185,7 +194,7 @@ fn drop_reference(app: ref<desk.Session>, film: ref<film_of.Film>, every: bool) 
 }
 
 // Everything a film was made with goes back into the window; all of it can be changed again.
-fn show_film(app: ref<desk.Session>, film: ref<film_of.Film>) -> unit effects {alloc, net, time} {
+fn show_film(app: ref<desk.Session>, places: ref<places_of.Places>, film: ref<film_of.Film>) -> unit effects {alloc, fs.meta, net, process, time} {
   write_lines(app, "scene", str.view(struct.borrow(film, field=scene)))
   write_lines(app, "events", str.view(struct.borrow(film, field=events)))
   write(app, "sounds", str.view(struct.borrow(film, field=sounds)))
@@ -202,7 +211,7 @@ fn show_film(app: ref<desk.Session>, film: ref<film_of.Film>) -> unit effects {a
   tick(app, "fast", film.fast)
   tick(app, "voices", film.voices)
   dial(app, "together", film_of.copies(film))
-  show_picture(app, film)
+  show_picture(app, places, film)
   show_references(app, film)
   show_estimate(app, film)
 }
@@ -319,14 +328,17 @@ fn read_jobs(places: ref<places_of.Places>) -> array<Job> effects {alloc, fs.met
     if str.len(str.view(state)) > 0 and str.view(state) != "done" and str.view(state) != "removed" {
       let source: string = small(str.view(path.join(str.view(folder), "upscale")))
       let two: string = small(str.view(path.join(str.view(folder), "join")))
-      if str.len(str.view(source)) > 0 {
+      let finer: string = small(str.view(path.join(str.view(folder), "refine_from")))
+      if str.len(str.view(finer)) > 0 {
+        array.push(out, Job {id: string.copy(id), state: state, kind: "refine", title: text.concat("MAGI refiner: ", str.view(film_title(str.view(films), str.view(finer))))})
+      } else { if str.len(str.view(source)) > 0 {
         array.push(out, Job {id: string.copy(id), state: state, kind: "upscale", title: text.concat("Upscale: ", str.view(film_title(str.view(films), str.view(source))))})
       } else { if str.len(str.view(two)) > 0 {
         array.push(out, Job {id: string.copy(id), state: state, kind: "join", title: string.copy("Join two films")})
       } else {
         let title: string = match film_of.load(str.view(path.join(str.view(folder), "film.json"))) { some(film) => film_of.title(film), none => string.copy(id) }
         array.push(out, Job {id: string.copy(id), state: state, kind: "film", title: title})
-      } }
+      } } }
     }
     i += 1
   }
@@ -411,6 +423,31 @@ fn show_progress(app: ref<desk.Session>, folder: str, kind: str) -> unit effects
   if name == "sound" or name == "save" or name == "thumbnail" or name == "size" { line = string.copy("Saving") }
   if name == "upscale" { line = string.copy("Making the film twice as large") }
   if name == "join" { line = string.copy("Joining the films") }
+  if name == "read" { line = string.copy("Reading the film") }
+  if name == "refine" {
+    // "pieces N", then "piece K of N seconds S" after each
+    line = string.copy("Drawing the film larger")
+    var rows: array<string> = text.lines(str.view(proc.tail(str.view(path.join(folder, "refine.log")), 4000)))
+    var all: u64 = 0
+    var done: u64 = 0
+    var i: u64 = 0
+    loop {
+      if i >= array.len(rows) { break }
+      var words: array<string> = text.split(str.view(text.trim(str.view(array.borrow(rows, i)))), " ")
+      if array.len(words) >= 2 and str.view(array.borrow(words, 0)) == "pieces" { match text.parse_u64(str.view(array.borrow(words, 1))) { some(v) => { all = v }, none => {} } }
+      if array.len(words) >= 2 and str.view(array.borrow(words, 0)) == "piece" { match text.parse_u64(str.view(array.borrow(words, 1))) { some(v) => { done = v }, none => {} } }
+      i += 1
+    }
+    if all > 0 {
+      string.append(line, ", part ")
+      string.append(line, str.view(digits(if done < all { done + 1 } else { all })))
+      string.append(line, " of ")
+      string.append(line, str.view(digits(all)))
+      string.append(line, "  ·  about 6 minutes each")
+      part = 0.05 + 0.85 * real(done) / real(all)
+    }
+    if places_of.there(str.view(path.join(folder, "refined.safetensors.stop"))) { string.append(line, "  ·  stops after this part") }
+  }
   if name == "finish" or name == "sound" or name == "save" or name == "thumbnail" { part = 0.95 }
   if name == "draw" and kind == "film" {
     match film_of.load(str.view(path.join(folder, "film.json"))) {
@@ -502,6 +539,8 @@ fn plan(places: ref<places_of.Places>, folder: str, program: str) -> proc.Plan e
   match film_of.load(str.view(path.join(folder, "film.json"))) {
     some(film) => { minutes = film_of.estimate(film) / 60 + 10
       eight = film_of.eight_bits(film) }, none => {} }
+  // The refiner takes about 6 minutes for each 4 seconds of film.
+  if places_of.there(str.view(path.join(folder, "refine_from"))) { minutes = 60 }
   // Joining needs no graphics card, so it does not wait for one.
   var argv: array<string> = array.new()
   if not places_of.there(str.view(path.join(folder, "join"))) { argv = turn_first(places, minutes) }
@@ -567,7 +606,7 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
         let k2: result<unit, string> = desk.shortcut(app, "<Control>1", "nav_films")
         let k3: result<unit, string> = desk.shortcut(app, "<Control>2", "nav_lab")
         lab_page.show(app, page, places)
-        show_film(app, film)
+        show_film(app, places, film)
         show_films(app, str.view(films))
         var menu: codec.Writer = desk.command("context", "films")
         codec.field_text(menu, "menu", "film_menu")
@@ -724,7 +763,7 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
           }
           if str.len(str.view(chosen)) > 0 {
             struct.set(film, chosen, field=picture)
-            show_picture(app, film)
+            show_picture(app, places, film)
           }
           if str.view(id) == "films" and (str.view(kind) == "select" or str.view(kind) == "activate") {
             picked = desk.field(event, "value")
@@ -764,7 +803,7 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
               let shown: ref<array<string>> = struct.borrow(page, field=pictures)
               // One picture alone is the beginning of the film; several are only something to talk about.
               if array.len(shown) == 1 and str.len(str.view(struct.borrow(film, field=picture))) == 0 { struct.set(film, string.copy(str.view(array.borrow(shown, 0))), field=picture) }
-              show_film(app, film)
+              show_film(app, places, film)
               let s2: result<unit, string> = desk.set_string(app, "pages", "visible-child-name", "films")
               tick(app, "nav_films", true)
               tick(app, "nav_lab", false)
@@ -781,7 +820,7 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
             if name == "remove_reference" or name == "clear_references" { drop_reference(app, film, name == "clear_references") }
             if name == "clear_picture" {
               struct.set(film, string.new(), field=picture)
-              show_picture(app, film)
+              show_picture(app, places, film)
             }
             if name == "open_caption" { let sent: result<unit, string> = desk.dialog(app, "caption", "open", "Choose a text file", "", "") }
             if name == "new_seed" {
@@ -821,13 +860,17 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
                   let running: bool = str.view(struct.borrow(array.borrow(now, n), field=state)) == "running"
                   let drawn: bool = str.view(struct.borrow(array.borrow(now, n), field=kind)) == "film"
                   if name == "stop" {
-                    if drawn { let noted: bool = mark(str.view(folder), "film.stop", "stop")
-                      say(app, "Stops when this step is done. Nothing is lost.") } else { say(app, "This one runs to its end; it takes only minutes") }
+                    if str.view(struct.borrow(array.borrow(now, n), field=kind)) == "refine" {
+                      let noted: bool = mark(str.view(folder), "refined.safetensors.stop", "stop")
+                      say(app, "Stops when this part is done; it then begins again from the first part")
+                    } else { if drawn { let noted: bool = mark(str.view(folder), "film.stop", "stop")
+                      say(app, "Stops when this step is done. Nothing is lost.") } else { say(app, "This one runs to its end; it takes only minutes") } }
                   }
                   if name == "resume" {
                     if running { say(app, "It is being made already") }
                     else {
                       let cleared: result<unit, fs.error> = files.remove(str.view(path.join(str.view(folder), "film.stop")))
+                      let cleared2: result<unit, fs.error> = files.remove(str.view(path.join(str.view(folder), "refined.safetensors.stop")))
                       let noted: bool = mark(str.view(folder), "state", "waiting")
                     }
                   }
@@ -836,7 +879,7 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
               }
               looked = 0
             }
-            let on_film: bool = name == "download" or name == "reuse" or name == "continue_film" or name == "join" or name == "upscale" or name == "trash" or
+            let on_film: bool = name == "download" or name == "reuse" or name == "continue_film" or name == "join" or name == "upscale" or name == "refine" or name == "trash" or
               name == "star" or name == "use_prompt" or name == "use_seed" or name == "copy_prompt" or name == "show_file"
             if on_film and str.len(str.view(picked)) == 0 { say(app, "Choose a film on the right first") }
             if on_film and str.len(str.view(picked)) > 0 {
@@ -862,7 +905,7 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
                     struct.set(film, false, field=random)
                     struct.set(film, false, field=star)
                     struct.set(film, string.new(), field=remark)
-                    show_film(app, film)
+                    show_film(app, places, film)
                     say(app, "Everything of this film is in the window again") },
                   none => { say(app, "This film has no saved settings") } }
               }
@@ -883,13 +926,13 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
                       struct.set(film, string.copy(str.view(struct.borrow(old, field=scene))), field=scene)
                       struct.set(film, string.copy(str.view(struct.borrow(old, field=events))), field=events)
                       struct.set(film, string.copy(str.view(struct.borrow(old, field=sounds))), field=sounds)
-                      show_film(app, film)
+                      show_film(app, places, film)
                       say(app, "The prompt of this film is in the window; everything else stays")
                     }
                     if name == "use_seed" {
                       struct.set(film, old.seed, field=seed)
                       struct.set(film, false, field=random)
-                      show_film(app, film)
+                      show_film(app, places, film)
                       say(app, "The seed of this film is in the window")
                     }
                     if name == "copy_prompt" {
@@ -909,12 +952,11 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
                 match proc.check([string.copy("explorer.exe"), text.concat("/select,", str.view(text.replace(str.view(movie), "/", "\\")))]) { ok(_) => {}, err(_) => {} }
               }
               if name == "continue_film" {
-                let still: string = film_of.within(str.view(struct.borrow(places, field=pictures)), str.view(picked), "-last.png")
-                match proc.check([places_of.setting(places, "ffmpeg"), "-nostdin", "-y", "-loglevel", "error", "-sseof", "-0.3", "-i", string.copy(str.view(movie)), "-update", "1", string.copy(str.view(still))]) {
-                  ok(_) => { struct.set(film, still, field=picture)
-                    show_picture(app, film)
-                    say(app, "The next film begins where this one ends. Write what happens now, then Generate.") },
-                  err(_) => { say(app, "The last picture could not be read") } }
+                if str.len(str.view(last_picture(places, str.view(movie)))) > 0 {
+                  struct.set(film, string.copy(str.view(movie)), field=picture)
+                  show_picture(app, places, film)
+                  say(app, "The next film goes on where this one ends, with its movement and sound. Write what happens now, then Generate. Join puts the two together.")
+                } else { say(app, "The end of this film could not be read") }
               }
               if name == "join" {
                 if str.len(str.view(first_part)) == 0 or str.view(first_part) == str.view(picked) {
@@ -932,6 +974,14 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
                 lab_page.release(page)
                 if add_job(places, str.view(new_id()), "upscale", str.view(picked)) { say(app, "On the list. The original stays as it is.") }
                 looked = 0
+              }
+              if name == "refine" {
+                let lacking: string = places_of.missing_refiner(places)
+                if str.len(str.view(lacking)) > 0 { say(app, str.view(text.concat("The MAGI refiner is not complete. Missing: ", str.view(lacking)))) } else {
+                  lab_page.release(page)
+                  if add_job(places, str.view(new_id()), "refine_from", str.view(picked)) { say(app, "On the list. About 10 minutes for 5 seconds of film, 35 for 15 seconds. The original stays as it is.") }
+                  looked = 0
+                }
               }
               if name == "trash" { let sent: result<unit, string> = desk.confirm(app, "trash", "Move this film to the Recycle Bin?", "", "Move", "Keep") }
             }
