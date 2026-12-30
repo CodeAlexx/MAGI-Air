@@ -172,4 +172,11 @@
 <child><object class="GtkButton" id="lab_save"><property name="label">Save text…</property><property name="tooltip-text"></property><property name="hexpand">true</property><style><class name="quiet-button"/></style></object></child></object></child></object></child></object></property></object></child></object></child>
 <child><object class="GtkBox"><property name="orientation">horizontal</property><property name="spacing">10</property><property name="height-request">28</property><property name="margin-start">12</property><property name="margin-end">12</property><style><class name="status-bar"/></style>
 <child><object class="GtkLabel" id="status"><property name="label"></property><property name="xalign">0</property><property name="hexpand">true</property><property name="ellipsize">end</property><style><class name="status-text"/></style></object></child></object></child></object></child></object>
+<menu id="film_menu">
+<section><item><attribute name="label">Download</attribute><attribute name="action">app.download</attribute></item><item><attribute name="label">Star or unstar</attribute><attribute name="action">app.star</attribute></item></section>
+<section><item><attribute name="label">Use prompt</attribute><attribute name="action">app.use_prompt</attribute></item><item><attribute name="label">Use seed</attribute><attribute name="action">app.use_seed</attribute></item><item><attribute name="label">Use all settings</attribute><attribute name="action">app.reuse</attribute></item><item><attribute name="label">Copy prompt</attribute><attribute name="action">app.copy_prompt</attribute></item></section>
+<section><item><attribute name="label">Continue this film</attribute><attribute name="action">app.continue_film</attribute></item><item><attribute name="label">Join with another film</attribute><attribute name="action">app.join</attribute></item><item><attribute name="label">Upscale ×2</attribute><attribute name="action">app.upscale</attribute></item></section>
+<section><item><attribute name="label">Show in folder</attribute><attribute name="action">app.show_file</attribute></item></section>
+<section><item><attribute name="label">Move to Recycle Bin</attribute><attribute name="action">app.trash</attribute></item></section>
+</menu>
 </interface>

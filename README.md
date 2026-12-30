@@ -17,6 +17,14 @@ on the second), `Upscale ×2` makes a copy twice as large.
 Two films of 15 seconds, joined, are quicker than one of 30. A full caption in MAGI's own form (it begins with `# global_layer`) can be put into the scene box
 or opened with `Open text…`; it is used as it is.
 
+## Right-click a film
+
+In the list Films: Download, Star or unstar (films with a star stay at the top), Use prompt, Use seed, Use all settings, Copy prompt, Continue this film, Join with another film, Upscale x2, Show in folder, Move to Recycle Bin.
+
+## References
+
+Up to eight pictures of a person, a thing or a place. Call them ref_1, ref_2 in the scene and in what happens; the film need not begin with them.
+
 ## Prompt Lab
 
 The second page (Ctrl+2). Write a rough idea and press Enter: a language model on this PC makes the full prompt, in the same three boxes. `Richer`, `Shorter`

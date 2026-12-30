@@ -191,8 +191,33 @@ fn film_title(folder: str, id: str) -> string effects {alloc, fs.read} {
   match film_of.load(str.view(film_of.within(folder, id, ".json"))) { some(film) => film_of.title(film), none => string.copy(id) }
 }
 
-fn show_films(app: ref<desk.Session>, folder: str) -> unit effects {alloc, fs.meta, fs.read, net, time} {
+fn starred(folder: str, id: str) -> bool effects {alloc, fs.read} {
+  match film_of.load(str.view(film_of.within(folder, id, ".json"))) { some(film) => film.star, none => false }
+}
+
+// The films with a star first, each part from new to old.
+fn in_order(folder: str) -> array<string> effects {alloc, fs.meta, fs.read} {
   var names: array<string> = film_names(folder)
+  var out: array<string> = array.new()
+  var rest: array<string> = array.new()
+  var i: u64 = 0
+  loop {
+    if i >= array.len(names) { break }
+    let id: string = string.copy(str.view(array.borrow(names, i)))
+    if starred(folder, str.view(id)) { array.push(out, id) } else { array.push(rest, id) }
+    i += 1
+  }
+  i = 0
+  loop {
+    if i >= array.len(rest) { break }
+    array.push(out, string.copy(str.view(array.borrow(rest, i))))
+    i += 1
+  }
+  out
+}
+
+fn show_films(app: ref<desk.Session>, folder: str) -> unit effects {alloc, fs.meta, fs.read, net, time} {
+  var names: array<string> = in_order(folder)
   var out: codec.Writer = desk.command("items", "films")
   codec.field_u64(out, "thumbnail_width", 132)
   codec.field_u64(out, "thumbnail_height", 90)
@@ -205,7 +230,7 @@ fn show_films(app: ref<desk.Session>, folder: str) -> unit effects {alloc, fs.me
     let id: str = str.view(array.borrow(names, i))
     codec.begin_object(out)
     codec.field_text(out, "key", id)
-    codec.field_text(out, "label", str.view(film_title(folder, id)))
+    codec.field_text(out, "label", str.view(text.concat(if starred(folder, id) { "★ " } else { "" }, str.view(film_title(folder, id)))))
     codec.field_text(out, "path", str.view(film_of.within(folder, id, ".png")))
     codec.end_object(out)
     i += 1
@@ -493,6 +518,9 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
         lab_page.show(app, page, places)
         show_film(app, film)
         show_films(app, str.view(films))
+        var menu: codec.Writer = desk.command("context", "films")
+        codec.field_text(menu, "menu", "film_menu")
+        let attached: result<unit, string> = desk.submit(app, menu)
         let lack: string = places_of.missing(places)
         if str.len(str.view(lack)) > 0 { say(app, str.view(text.concat("A model file is missing: ", str.view(lack)))) } else { say(app, "Ready. Films are kept in the folder films beside this program.") }
         loop {
@@ -754,7 +782,8 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
               }
               looked = 0
             }
-            let on_film: bool = name == "download" or name == "reuse" or name == "continue_film" or name == "join" or name == "upscale" or name == "trash"
+            let on_film: bool = name == "download" or name == "reuse" or name == "continue_film" or name == "join" or name == "upscale" or name == "trash" or
+              name == "star" or name == "use_prompt" or name == "use_seed" or name == "copy_prompt" or name == "show_file"
             if on_film and str.len(str.view(picked)) == 0 { say(app, "Choose a film on the right first") }
             if on_film and str.len(str.view(picked)) > 0 {
               let movie: string = film_of.within(str.view(films), str.view(picked), ".mp4")
@@ -777,10 +806,53 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
                 match film_of.load(str.view(film_of.within(str.view(films), str.view(picked), ".json"))) {
                   some(old) => { film = old
                     struct.set(film, false, field=random)
+                    struct.set(film, false, field=star)
                     struct.set(film, string.new(), field=remark)
                     show_film(app, film)
                     say(app, "Everything of this film is in the window again") },
                   none => { say(app, "This film has no saved settings") } }
+              }
+              if name == "star" or name == "use_prompt" or name == "use_seed" or name == "copy_prompt" {
+                let settings: string = film_of.within(str.view(films), str.view(picked), ".json")
+                match film_of.load(str.view(settings)) {
+                  some(kept_film) => {
+                    var old: film_of.Film = kept_film
+                    if name == "star" {
+                      struct.set(old, not old.star, field=star)
+                      if film_of.save(str.view(settings), str.view(film_of.encode(old))) {
+                        show_films(app, str.view(films))
+                        let sent: result<unit, string> = desk.select(app, "films", str.view(picked))
+                        say(app, if old.star { "Starred: this film stays at the top" } else { "The star is gone" })
+                      } else { say(app, "The star could not be saved") }
+                    }
+                    if name == "use_prompt" {
+                      struct.set(film, string.copy(str.view(struct.borrow(old, field=scene))), field=scene)
+                      struct.set(film, string.copy(str.view(struct.borrow(old, field=events))), field=events)
+                      struct.set(film, string.copy(str.view(struct.borrow(old, field=sounds))), field=sounds)
+                      show_film(app, film)
+                      say(app, "The prompt of this film is in the window; everything else stays")
+                    }
+                    if name == "use_seed" {
+                      struct.set(film, old.seed, field=seed)
+                      struct.set(film, false, field=random)
+                      show_film(app, film)
+                      say(app, "The seed of this film is in the window")
+                    }
+                    if name == "copy_prompt" {
+                      var all: string = string.copy(str.view(struct.borrow(old, field=scene)))
+                      string.append(all, "\n\n")
+                      string.append(all, str.view(struct.borrow(old, field=events)))
+                      string.append(all, "\n\n")
+                      string.append(all, str.view(struct.borrow(old, field=sounds)))
+                      let sent: result<unit, string> = desk.clipboard_text(app, str.view(all))
+                      say(app, "The prompt is copied")
+                    }
+                  },
+                  none => { say(app, "This film has no saved settings") } }
+              }
+              if name == "show_file" {
+                // The file manager answers with an exit code that means nothing.
+                match proc.check([string.copy("explorer.exe"), text.concat("/select,", str.view(text.replace(str.view(movie), "/", "\\")))]) { ok(_) => {}, err(_) => {} }
               }
               if name == "continue_film" {
                 let still: string = film_of.within(str.view(struct.borrow(places, field=pictures)), str.view(picked), "-last.png")

@@ -10,12 +10,13 @@ pub type Film = struct {
   id: string, scene: string, events: string, sounds: string, picture: string,
   width: u64, height: u64, seconds: u64, steps: u64, seed: u64,
   random: bool, lora: bool, attention: u64, louder: bool, remark: string,
-  references: string   // pictures the prompt calls ref_1, ref_2, ...: one file a line
+  references: string,  // pictures the prompt calls ref_1, ref_2, ...: one file a line
+  star: bool           // the person marked this finished film
 }
 
 pub fn fresh() -> Film effects {alloc} {
   Film {id: string.new(), scene: string.new(), events: string.new(), sounds: string.new(), picture: string.new(),
-    width: 960, height: 480, seconds: 15, steps: 6, seed: 42, random: true, lora: true, attention: 0, louder: true, remark: string.new(), references: string.new()}
+    width: 960, height: 480, seconds: 15, steps: 6, seed: 42, random: true, lora: true, attention: 0, louder: true, remark: string.new(), references: string.new(), star: false}
 }
 
 /// The files of ref_1, ref_2, ... in their order.
@@ -86,6 +87,7 @@ pub fn encode(film: ref<Film>) -> string effects {alloc} {
   codec.field_bool(w, "louder", film.louder)
   codec.field_text(w, "remark", str.view(struct.borrow(film, field=remark)))
   codec.field_text(w, "references", str.view(struct.borrow(film, field=references)))
+  codec.field_bool(w, "star", film.star)
   codec.end_object(w)
   match codec.finish(w) { ok(value) => value, err(_) => string.copy("{}") }
 }
@@ -105,7 +107,7 @@ pub fn decode(source: str) -> option<Film> effects {alloc} {
   option.some(Film {id: words(d, "id"), scene: words(d, "scene"), events: words(d, "events"), sounds: words(d, "sounds"),
     picture: words(d, "picture"), width: count(d, "width", 960), height: count(d, "height", 480), seconds: count(d, "seconds", 15),
     steps: count(d, "steps", 6), seed: count(d, "seed", 42), random: flag(d, "random", true), lora: flag(d, "lora", true),
-    attention: count(d, "attention", 0), louder: flag(d, "louder", true), remark: words(d, "remark"), references: words(d, "references")})
+    attention: count(d, "attention", 0), louder: flag(d, "louder", true), remark: words(d, "remark"), references: words(d, "references"), star: flag(d, "star", false)})
 }
 
 pub fn load(file: str) -> option<Film> effects {alloc, fs.read} {

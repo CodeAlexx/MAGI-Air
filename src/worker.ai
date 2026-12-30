@@ -163,6 +163,7 @@ fn keep(places: ref<places_of.Places>, id: str, from: str, remark: str) -> resul
   let films: string = string.copy(str.view(struct.borrow(places, field=films)))
   var film: film_of.Film = match film_of.load(str.view(film_of.within(str.view(films), from, ".json"))) { some(v) => v, none => film_of.fresh() }
   struct.set(film, string.copy(remark), field=remark)
+  struct.set(film, false, field=star)
   if not film_of.save(str.view(film_of.within(str.view(films), id, ".json")), str.view(film_of.encode(film))) { return result.err(string.copy("the film's settings could not be saved")) }
   result.ok(true)
 }
