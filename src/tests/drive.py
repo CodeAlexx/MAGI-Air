@@ -5,11 +5,16 @@ END = B + B + '.' + B + 'pipe' + B + 'magi-air-test'
 sys.path.insert(0, 'C:/MAGI-Air/AIR/toolkits/desktop')
 sys.stdout.reconfigure(encoding='utf-8')
 u = ctypes.windll.user32; u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+HOME = os.environ.get('MAGI_HOME', 'C:/MAGI-Air')  # a test copy; only the window of that program is touched, never another one's
+def program(h):
+    n = w.DWORD(); u.GetWindowThreadProcessId(w.HWND(h), ctypes.byref(n)); k = ctypes.windll.kernel32; k.OpenProcess.restype = w.HANDLE
+    p = w.HANDLE(k.OpenProcess(0x1000, False, n.value)); b = ctypes.create_unicode_buffer(500); z = w.DWORD(500)
+    k.QueryFullProcessImageNameW(p, 0, b, ctypes.byref(z)); k.CloseHandle(p); return b.value.replace(B, '/').lower()
 def window():
     found = []
     def each(h, _):
         t = ctypes.create_unicode_buffer(200); u.GetWindowTextW(h, t, 200)
-        if t.value == 'MAGI-Air' and u.IsWindowVisible(h): found.append(h)
+        if t.value == 'MAGI-Air' and u.IsWindowVisible(h) and program(h).startswith(HOME.lower() + '/'): found.append(h)
         return True
     u.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, w.HWND, w.LPARAM)(each), 0)
     return found[0] if found else None
@@ -17,8 +22,8 @@ c = sys.argv[1]
 if c == 'start':
     front = u.GetForegroundWindow()
     env = dict(os.environ, AIR_UI_AUTOMATION=END)
-    log = open('C:/MAGI-Air/build/window.log', 'w')
-    p = subprocess.Popen(['C:/MAGI-Air/MAGI-Air.exe'], env=env, stdout=log, stderr=log, creationflags=0x208)
+    log = open(HOME + '/window.log', 'w')
+    p = subprocess.Popen([HOME + '/MAGI-Air.exe'], env=env, stdout=log, stderr=log, creationflags=0x208)
     for _ in range(200):
         h = window()
         if h: break

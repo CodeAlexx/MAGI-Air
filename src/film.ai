@@ -10,51 +10,121 @@ pub type Film = struct {
   id: string, scene: string, events: string, sounds: string, picture: string,
   width: u64, height: u64, seconds: u64, steps: u64, seed: u64,
   random: bool, lora: bool, attention: u64, louder: bool, remark: string,
-  references: string,  // pictures the prompt calls ref_1, ref_2, ...: one file a line
-  star: bool           // the person marked this finished film
+  references: string,  // what the prompt calls ref_1, ref_2, ...: one file a line; behind a tab the hundredths of a second of a film or a sound
+  star: bool,          // the person marked this finished film
+  fast: bool,          // 25 pictures a second instead of 12.5
+  together: u64,       // so many films at once from the same words, each with a seed of its own
+  voices: bool         // a reference film brings its own sound too
 }
+
+pub type Kind = enum { Picture, Sound, Film }
+
+/// One reference: its file, what it is, and its length in hundredths of a second (0 for a picture or when nobody measured it).
+pub type Reference = struct { file: string, kind: Kind, hundredths: u64 }
+
+pub fn most_pictures() -> u64 effects {} { 50 }
+pub fn most_clips() -> u64 effects {} { 10 }
 
 pub fn fresh() -> Film effects {alloc} {
   Film {id: string.new(), scene: string.new(), events: string.new(), sounds: string.new(), picture: string.new(),
-    width: 960, height: 480, seconds: 15, steps: 6, seed: 42, random: true, lora: true, attention: 0, louder: true, remark: string.new(), references: string.new(), star: false}
+    width: 960, height: 480, seconds: 15, steps: 6, seed: 42, random: true, lora: true, attention: 0, louder: true, remark: string.new(), references: string.new(), star: false, fast: false, together: 1, voices: true}
 }
 
-/// The files of ref_1, ref_2, ... in their order.
-pub fn references(film: ref<Film>) -> array<string> effects {alloc} {
-  var out: array<string> = array.new()
+fn among(ending: str, all: str) -> bool effects {alloc} { str.len(ending) > 1 and text.contains(all, str.view(text.concat(ending, "."))) }
+
+/// By the file's name.
+pub fn kind_of(file: str) -> Kind effects {alloc} {
+  let ending: string = text.lower_ascii(str.view(path.extension(file)))
+  if among(str.view(ending), ".mp3.wav.m4a.flac.ogg.aac.opus.wma.aif.aiff.") { return Kind.Sound }
+  if among(str.view(ending), ".mp4.mov.mkv.webm.avi.m4v.mpg.mpeg.wmv.ts.gif.") { return Kind.Film }
+  Kind.Picture
+}
+pub fn is_picture(one: ref<Reference>) -> bool effects {} { match struct.borrow(one, field=kind) { Picture => true, Sound => false, Film => false } }
+pub fn is_sound(one: ref<Reference>) -> bool effects {} { match struct.borrow(one, field=kind) { Sound => true, Picture => false, Film => false } }
+pub fn is_film(one: ref<Reference>) -> bool effects {} { match struct.borrow(one, field=kind) { Film => true, Sound => false, Picture => false } }
+
+/// ref_1, ref_2, ... in their order.
+pub fn references(film: ref<Film>) -> array<Reference> effects {alloc} {
+  var out: array<Reference> = array.new()
   var rows: array<string> = text.lines(str.view(struct.borrow(film, field=references)))
   var i: u64 = 0
   loop {
     if i >= array.len(rows) { break }
-    let row: string = text.trim(str.view(array.borrow(rows, i)))
-    if str.len(str.view(row)) > 0 { array.push(out, row) }
+    var parts: array<string> = text.split(str.view(array.borrow(rows, i)), "\t")
     i += 1
+    let file: string = text.trim(str.view(array.borrow(parts, 0)))
+    if str.len(str.view(file)) == 0 { continue }
+    let long: u64 = if array.len(parts) > 1 { match text.parse_u64(str.view(text.trim(str.view(array.borrow(parts, 1))))) { some(v) => v, none => 0 } } else { 0 }
+    let kind: Kind = kind_of(str.view(file))
+    array.push(out, Reference {file: file, kind: kind, hundredths: long})
   }
   out
 }
 
-/// Pictures of a film: 12.5 a second, always 1 + 4 k.
-pub fn pictures(seconds: u64) -> u64 effects {} { 1 + (seconds * 25 + 7) / 8 * 4 }
+/// Whether one more fits the limits of the model's makers; the text says why not, and is empty when it does.
+pub fn refusal(film: ref<Film>, more: ref<Reference>) -> string effects {alloc} {
+  var all: array<Reference> = references(film)
+  var count: u64 = 1
+  var long: u64 = more.hundredths
+  var i: u64 = 0
+  loop {
+    if i >= array.len(all) { break }
+    let one: ref<Reference> = array.borrow(all, i)
+    if (is_picture(one) and is_picture(more)) or (is_sound(one) and is_sound(more)) or (is_film(one) and is_film(more)) {
+      count += 1
+      long += one.hundredths
+    }
+    i += 1
+  }
+  if is_picture(more) { return string.copy(if count > most_pictures() { "50 reference pictures are the most" } else { "" }) }
+  if more.hundredths == 0 { return string.copy("This file cannot be read as a film or a sound") }
+  if more.hundredths < 190 or more.hundredths > 3010 { return string.copy("A reference film or sound must be 2 to 30 seconds long") }
+  if count > most_clips() { return string.copy(if is_sound(more) { "10 reference sounds are the most" } else { "10 reference films are the most" }) }
+  if long > 6000 + 10 * count { return string.copy("Reference films may be 60 seconds long together, and so may sounds") }
+  string.new()
+}
+
+/// Drawn pictures of a film: 12.5 a second, always 1 + 4 k. At 25 a second the finished film shows its last picture twice.
+pub fn pictures(seconds: u64, fast: bool) -> u64 effects {} { if fast { 1 + (seconds * 25 + 1) / 4 * 4 } else { 1 + (seconds * 25 + 7) / 8 * 4 } }
+
+/// So many films at once, at least one.
+pub fn copies(film: ref<Film>) -> u64 effects {} { if film.together == 0 { 1 } else { film.together } }
 
 /// The 8-bit way of drawing: 0 chooses by length (from 15 s on), 1 always, 2 never.
 pub fn eight_bits(film: ref<Film>) -> bool effects {} { film.attention == 1 or (film.attention == 0 and film.seconds >= 15) }
 
-/// Cells the model draws at once; time and memory follow them. A reference picture is always about 4,000 cells.
-pub fn cells(film: ref<Film>) -> u64 effects {alloc} { film.width / 16 * (film.height / 16) * ((pictures(film.seconds) - 1) / 4 + 1) + 4050 * array.len(references(film)) }
+/// Cells the model works on for one film; time and memory follow them. A reference picture has about 4,000, a reference film 1,800 for
+/// every third of a second, a sound 43 a second.
+pub fn cells(film: ref<Film>) -> u64 effects {alloc} {
+  var sum: u64 = film.width / 16 * (film.height / 16) * ((pictures(film.seconds, film.fast) - 1) / 4 + 1)
+  var all: array<Reference> = references(film)
+  var i: u64 = 0
+  loop {
+    if i >= array.len(all) { break }
+    let one: ref<Reference> = array.borrow(all, i)
+    let sound: u64 = one.hundredths * 43 / 100
+    if is_picture(one) { sum += 4050 }
+    if is_sound(one) { sum += sound }
+    if is_film(one) { sum += 1792 * (one.hundredths / 32 + 1) + (if film.voices { sound } else { 0 }) }
+    i += 1
+  }
+  sum
+}
 
 /// The longest film drawn on this card so far was 30 s at 896 x 512.
 pub fn most_cells() -> u64 effects {} { 171000 }
 
-/// Seconds for one step, fitted to films measured on an Arc Pro B70 (5 s, 15 s and 30 s).
+/// Seconds for one step, fitted to films measured on an Arc Pro B70 (5 s, 15 s and 30 s). Films made at once share the reading.
 pub fn step_seconds(film: ref<Film>) -> u64 effects {alloc} {
   let n: f64 = cast.float(cells(film))
-  let whole: f64 = 26.0 + 0.00079 * n + 0.00000001714 * n * n
+  let many: f64 = cast.float(copies(film))
+  let whole: f64 = 26.0 + many * (0.00079 * n + 0.00000001714 * n * n)
   let drawn: f64 = if eight_bits(film) or film.seconds < 15 { whole } else { whole * 1.2 }
   // Below this the time goes into reading the model's layers, however small the film is.
   cast.sat(if drawn < 58.0 { 58.0 } else { drawn })
 }
 
-pub fn estimate(film: ref<Film>) -> u64 effects {alloc} { step_seconds(film) * film.steps + 140 }
+pub fn estimate(film: ref<Film>) -> u64 effects {alloc} { step_seconds(film) * film.steps + 100 + 40 * copies(film) }
 
 /// A length of time as a person says it.
 pub fn spoken(seconds: u64) -> string effects {alloc} {
@@ -88,6 +158,9 @@ pub fn encode(film: ref<Film>) -> string effects {alloc} {
   codec.field_text(w, "remark", str.view(struct.borrow(film, field=remark)))
   codec.field_text(w, "references", str.view(struct.borrow(film, field=references)))
   codec.field_bool(w, "star", film.star)
+  codec.field_bool(w, "fast", film.fast)
+  codec.field_u64(w, "together", film.together)
+  codec.field_bool(w, "voices", film.voices)
   codec.end_object(w)
   match codec.finish(w) { ok(value) => value, err(_) => string.copy("{}") }
 }
@@ -107,7 +180,8 @@ pub fn decode(source: str) -> option<Film> effects {alloc} {
   option.some(Film {id: words(d, "id"), scene: words(d, "scene"), events: words(d, "events"), sounds: words(d, "sounds"),
     picture: words(d, "picture"), width: count(d, "width", 960), height: count(d, "height", 480), seconds: count(d, "seconds", 15),
     steps: count(d, "steps", 6), seed: count(d, "seed", 42), random: flag(d, "random", true), lora: flag(d, "lora", true),
-    attention: count(d, "attention", 0), louder: flag(d, "louder", true), remark: words(d, "remark"), references: words(d, "references"), star: flag(d, "star", false)})
+    attention: count(d, "attention", 0), louder: flag(d, "louder", true), remark: words(d, "remark"), references: words(d, "references"), star: flag(d, "star", false),
+    fast: flag(d, "fast", false), together: count(d, "together", 1), voices: flag(d, "voices", true)})
 }
 
 pub fn load(file: str) -> option<Film> effects {alloc, fs.read} {
@@ -143,7 +217,7 @@ pub fn summary(film: ref<Film>) -> string effects {alloc} {
   string.append(out, str.view(string.from_int(cast.sat(film.height))))
   string.append(out, "  ·  ")
   string.append(out, str.view(string.from_int(cast.sat(film.seconds))))
-  string.append(out, " s  ·  ")
+  string.append(out, if film.fast { " s at 25 pictures a second  ·  " } else { " s  ·  " })
   string.append(out, str.view(string.from_int(cast.sat(film.steps))))
   string.append(out, " steps  ·  seed ")
   string.append(out, str.view(string.from_int(cast.sat(film.seed))))

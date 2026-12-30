@@ -32,12 +32,12 @@ fn length_index(seconds: u64) -> u64 effects {} {
   }
   at
 }
-fn width_of(at: u64) -> u64 effects {} { if at == 0 { 960 } else { if at == 1 { 896 } else { if at == 2 { 672 } else { if at == 3 { 512 } else { 640 } } } } }
-fn height_of(at: u64) -> u64 effects {} { if at == 0 { 480 } else { if at == 1 { 512 } else { if at == 2 { 672 } else { if at == 3 { 896 } else { 352 } } } } }
+fn width_of(at: u64) -> u64 effects {} { if at == 0 { 960 } else { if at == 1 { 896 } else { if at == 2 { 672 } else { if at == 3 { 512 } else { if at == 4 { 640 } else { if at == 5 { 1280 } else { 720 } } } } } } }
+fn height_of(at: u64) -> u64 effects {} { if at == 0 { 480 } else { if at == 1 { 512 } else { if at == 2 { 672 } else { if at == 3 { 896 } else { if at == 4 { 352 } else { if at == 5 { 720 } else { 1280 } } } } } } }
 fn size_index(width: u64, height: u64) -> u64 effects {} {
   var at: u64 = 0
   loop {
-    if at >= 5 or (width_of(at) == width and height_of(at) == height) { return at }
+    if at >= 7 or (width_of(at) == width and height_of(at) == height) { return at }
     at += 1
   }
   at
@@ -67,7 +67,12 @@ fn new_id() -> string effects {alloc, time} { text.pad_decimal(cast.sat(time.now
 
 fn show_estimate(app: ref<desk.Session>, film: ref<film_of.Film>) -> unit effects {alloc, net, time} {
   var line: string = text.concat("About ", str.view(film_of.spoken(film_of.estimate(film))))
-  if film_of.cells(film) > film_of.most_cells() { string.append(line, ". Larger and longer than any film drawn on this card so far: it may not fit. Smaller or shorter is safe.") }
+  if film_of.copies(film) > 1 {
+    string.append(line, " for the ")
+    string.append(line, str.view(digits(film_of.copies(film))))
+    string.append(line, " films together")
+  }
+  if film_of.cells(film) * film_of.copies(film) > film_of.most_cells() { string.append(line, ". Larger and longer than any film drawn on this card so far: it may not fit. Smaller or shorter is safe.") }
   else { if film.seconds > 15 { string.append(line, ". Two films of 15 seconds, joined, are quicker.") } }
   write(app, "estimate", str.view(line))
 }
@@ -80,55 +85,98 @@ fn show_picture(app: ref<desk.Session>, film: ref<film_of.Film>) -> unit effects
   if some_file { write(app, "choose_picture", str.view(path.basename(file))) } else { write(app, "choose_picture", "Choose or drop a picture") }
 }
 
-// The references with the names the prompt uses for them; the first four are shown as pictures.
+// The references with the names the prompt uses for them; the first four pictures are shown.
 fn show_references(app: ref<desk.Session>, film: ref<film_of.Film>) -> unit effects {alloc, net, time} {
-  var all: array<string> = film_of.references(film)
+  var all: array<film_of.Reference> = film_of.references(film)
   var names: string = string.new()
+  var at: u64 = 0
   var i: u64 = 0
   loop {
-    if i >= 4 and i >= array.len(all) { break }
-    let here: bool = i < array.len(all)
-    if i < 4 {
-      let widget: string = text.concat("ref_preview", str.view(digits(i + 1)))
-      let file: string = if here { string.copy(str.view(array.borrow(all, i))) } else { string.new() }
-      let sent: result<unit, string> = desk.picture(app, str.view(widget), str.view(file))
-      show(app, str.view(widget), here)
-    }
-    if here {
-      if i > 0 { string.append(names, "\n") }
-      string.append(names, "ref_")
-      string.append(names, str.view(digits(i + 1)))
-      string.append(names, "   ")
-      string.append(names, str.view(path.basename(str.view(array.borrow(all, i)))))
-    }
+    if i >= array.len(all) { break }
+    let one: ref<film_of.Reference> = array.borrow(all, i)
+    let file: str = str.view(struct.borrow(one, field=file))
     i += 1
+    if i > 1 { string.append(names, "\n") }
+    string.append(names, "ref_")
+    string.append(names, str.view(digits(i)))
+    string.append(names, "   ")
+    string.append(names, str.view(path.basename(file)))
+    if film_of.is_picture(one) {
+      if at < 4 {
+        at += 1
+        let widget: string = text.concat("ref_preview", str.view(digits(at)))
+        let sent: result<unit, string> = desk.picture(app, str.view(widget), file)
+        show(app, str.view(widget), true)
+      }
+    } else {
+      string.append(names, if film_of.is_sound(one) { "   (sound, " } else { "   (film, " })
+      string.append(names, str.view(digits((one.hundredths + 50) / 100)))
+      string.append(names, " s)")
+    }
+  }
+  loop {
+    if at >= 4 { break }
+    at += 1
+    let widget: string = text.concat("ref_preview", str.view(digits(at)))
+    let sent: result<unit, string> = desk.picture(app, str.view(widget), "")
+    show(app, str.view(widget), false)
   }
   if array.len(all) == 0 { string.append(names, "No references") }
   write(app, "ref_names", str.view(names))
 }
 
-fn add_reference(app: ref<desk.Session>, film: ref<film_of.Film>, file: str) -> unit effects {alloc, net, time} {
-  if array.len(film_of.references(film)) >= 8 { say(app, "Eight references are the most")
+// Hundredths of a second of a film or a sound; 0 when it cannot be read.
+fn length_in(places: ref<places_of.Places>, file: str) -> u64 effects {alloc, process, time} {
+  var ask: array<string> = [places_of.setting(places, "ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", string.copy(file)]
+  match proc.output(ask, 10000, 15000) {
+    ok(answer) => { var told: proc.Captured = answer
+      match text.parse_f64(str.view(text.trim(str.view(struct.borrow(told, field=stdout))))) { some(v) => cast.sat(v * 100.0 + 0.5), none => 0 } },
+    err(_) => 0,
+  }
+}
+
+fn add_reference(app: ref<desk.Session>, places: ref<places_of.Places>, film: ref<film_of.Film>, file: str) -> unit effects {alloc, net, process, time} {
+  if str.len(file) == 0 { return () }
+  let kind: film_of.Kind = film_of.kind_of(file)
+  var more: film_of.Reference = film_of.Reference {file: string.copy(file), kind: kind, hundredths: 0}
+  if not film_of.is_picture(more) { struct.set(more, length_in(places, file), field=hundredths) }
+  let no: string = film_of.refusal(film, more)
+  if str.len(str.view(no)) > 0 { say(app, str.view(no))
     return () }
   var all: string = string.copy(str.view(struct.borrow(film, field=references)))
   if str.len(str.view(all)) > 0 { string.append(all, "\n") }
   string.append(all, file)
+  if more.hundredths > 0 {
+    string.append(all, "\t")
+    string.append(all, str.view(digits(more.hundredths)))
+  }
   struct.set(film, all, field=references)
   show_references(app, film)
   show_estimate(app, film)
   var line: string = text.concat("Call it ref_", str.view(digits(array.len(film_of.references(film)))))
-  string.append(line, " in the scene and in what happens")
+  string.append(line, if film_of.is_sound(more) { " in the text, for example: she speaks with the voice of ref_" } else { " in the scene and in what happens" })
+  if film_of.is_sound(more) { string.append(line, str.view(digits(array.len(film_of.references(film))))) }
   say(app, str.view(line))
 }
 
+fn add_all_references(app: ref<desk.Session>, places: ref<places_of.Places>, film: ref<film_of.Film>, event: ref<json.Document>) -> unit effects {alloc, net, process, time} {
+  var chosen: array<string> = desk.dialog_paths(event)
+  var i: u64 = 0
+  loop {
+    if i >= array.len(chosen) { break }
+    add_reference(app, places, film, str.view(array.borrow(chosen, i)))
+    i += 1
+  }
+}
+
 fn drop_reference(app: ref<desk.Session>, film: ref<film_of.Film>, every: bool) -> unit effects {alloc, net, time} {
-  var all: array<string> = film_of.references(film)
+  var rows: array<string> = text.lines(str.view(struct.borrow(film, field=references)))
   var left: string = string.new()
   var i: u64 = 0
   loop {
-    if every or i + 1 >= array.len(all) { break }
+    if every or i + 1 >= array.len(rows) { break }
     if i > 0 { string.append(left, "\n") }
-    string.append(left, str.view(array.borrow(all, i)))
+    string.append(left, str.view(array.borrow(rows, i)))
     i += 1
   }
   struct.set(film, left, field=references)
@@ -151,6 +199,9 @@ fn show_film(app: ref<desk.Session>, film: ref<film_of.Film>) -> unit effects {a
   tick(app, "lora", film.lora)
   tick(app, "louder", film.louder)
   tick(app, "random", film.random)
+  tick(app, "fast", film.fast)
+  tick(app, "voices", film.voices)
+  dial(app, "together", film_of.copies(film))
   show_picture(app, film)
   show_references(app, film)
   show_estimate(app, film)
@@ -625,6 +676,9 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
             if name == "random" { struct.set(film, desk.boolean(event, "value"), field=random) }
             if name == "louder" { struct.set(film, desk.boolean(event, "value"), field=louder) }
             if name == "attention" { struct.set(film, whole, field=attention) }
+            if name == "fast" { struct.set(film, desk.boolean(event, "value"), field=fast) }
+            if name == "voices" { struct.set(film, desk.boolean(event, "value"), field=voices) }
+            if name == "together" { struct.set(film, whole, field=together) }
             if name == "steps" { struct.set(film, whole, field=steps) }
             if name == "length" { struct.set(film, length_of(whole), field=seconds) }
             if name == "lora" {
@@ -633,7 +687,7 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
               struct.set(film, if on { 6 } else { 16 }, field=steps)
               dial(app, "steps", film.steps)
             }
-            if name == "size" and whole < 5 {
+            if name == "size" and whole < 7 {
               struct.set(film, width_of(whole), field=width)
               struct.set(film, height_of(whole), field=height)
               dial(app, "width", film.width)
@@ -656,11 +710,11 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
             lab_page.change(page, "lab_input", event)
             lab_page.action(app, page, places, "lab_send", str.view(picked), film.seconds, new_seed())
           }
-          if str.view(kind) == "drop" and (str.view(id) == "add_reference" or str.starts_with(str.view(id), "ref_preview")) { add_reference(app, film, str.view(desk.field(event, "value"))) }
+          if str.view(kind) == "drop" and (str.view(id) == "add_reference" or str.starts_with(str.view(id), "ref_preview")) { add_all_references(app, places, film, event) }
           if str.view(kind) == "drop" and (str.view(id) == "choose_picture" or str.view(id) == "picture_preview") { chosen = desk.field(event, "value") }
           if str.view(kind) == "dialog" and not desk.boolean(event, "cancelled") {
             if str.view(id) == "picture" { chosen = desk.field(event, "value") }
-            if str.view(id) == "reference" { add_reference(app, film, str.view(desk.field(event, "value"))) }
+            if str.view(id) == "reference" { add_all_references(app, places, film, event) }
             if str.view(id) == "caption" {
               match files.read_text(str.view(desk.field(event, "value"))) {
                 ok(source) => { write_lines(app, "scene", str.view(source))
@@ -723,7 +777,7 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
             }
             if str.starts_with(name, "lab_") { lab_page.action(app, page, places, name, str.view(picked), film.seconds, new_seed()) }
             if name == "choose_picture" or name == "picture_preview" { let sent: result<unit, string> = desk.dialog(app, "picture", "open", "Choose the first picture", "", "") }
-            if name == "add_reference" or str.starts_with(name, "ref_preview") { let sent: result<unit, string> = desk.dialog(app, "reference", "open", "Choose a picture of a person, a thing or a place", "", "") }
+            if name == "add_reference" or str.starts_with(name, "ref_preview") { let sent: result<unit, string> = desk.dialog_multiple(app, "reference", "Choose pictures, sounds or films", "") }
             if name == "remove_reference" or name == "clear_references" { drop_reference(app, film, name == "clear_references") }
             if name == "clear_picture" {
               struct.set(film, string.new(), field=picture)

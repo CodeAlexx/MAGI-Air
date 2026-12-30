@@ -73,39 +73,56 @@ fn make(places: ref<places_of.Places>, folder: str) -> result<bool, string> effe
     try stage(folder, "picture", [string.copy(str.view(ffmpeg)), "-nostdin", "-y", "-loglevel", "error", "-i", picture, "-vf", filter, "-frames:v", "1", string.copy(str.view(fitted))])
     let _ = try stage(folder, "first", [string.copy(str.view(engine)), "first", fitted, digits(film.width), digits(film.height), places_of.setting(places, "picture_encoder"), string.copy(str.view(begins))])
   }
-  // The reference pictures: the text is read together with them, and the drawing sees them in every step.
-  var sources: array<string> = film_of.references(film)
+  // The references: the text is read together with them, and the drawing sees and hears them in every step.
+  var sources: array<film_of.Reference> = film_of.references(film)
   let shown: string = path.join(folder, "refs.safetensors")
-  var pictures: array<string> = array.new()
+  var items: array<string> = array.new()
   var r: u64 = 0
   loop {
     if r >= array.len(sources) { break }
-    let png: string = path.join(folder, text.concat(text.concat("ref-", str.view(digits(r + 1))), ".png"))
-    if not places_of.there(str.view(png)) {
-      let _ = try stage(folder, "references", [string.copy(str.view(ffmpeg)), "-nostdin", "-y", "-loglevel", "error", "-i", string.copy(str.view(array.borrow(sources, r))), "-vf", "format=rgb24", "-frames:v", "1", string.copy(str.view(png))])
-    }
-    array.push(pictures, png)
+    let one: ref<film_of.Reference> = array.borrow(sources, r)
     r += 1
+    let file: string = string.copy(str.view(struct.borrow(one, field=file)))
+    if not film_of.is_picture(one) {
+      array.push(items, if film_of.is_sound(one) { "sound" } else { if film.voices { "voiced" } else { "film" } })
+      array.push(items, file)
+      continue
+    }
+    let png: string = path.join(folder, text.concat(text.concat("ref-", str.view(digits(r))), ".png"))
+    if not places_of.there(str.view(png)) {
+      let _ = try stage(folder, "references", [string.copy(str.view(ffmpeg)), "-nostdin", "-y", "-loglevel", "error", "-i", file, "-vf", "format=rgb24", "-frames:v", "1", string.copy(str.view(png))])
+    }
+    array.push(items, "picture")
+    array.push(items, png)
   }
   let words: string = path.join(folder, "text.safetensors")
   if not places_of.there(str.view(words)) {
     var ask: array<string> = [string.copy(str.view(engine)), "text", places_of.setting(places, "encoder"), places_of.setting(places, "tokenizer"), caption, string.copy(str.view(words))]
-    if array.len(pictures) > 0 {
+    if array.len(items) > 0 {
       array.push(ask, "refs")
       array.push(ask, places_of.setting(places, "encoder_eyes"))
-      add_all(ask, pictures)
+      add_all(ask, items)
     }
     let _ = try stage(folder, "text", ask)
   }
-  if array.len(pictures) > 0 and not places_of.there(str.view(shown)) {
-    var look: array<string> = [string.copy(str.view(engine)), "refs", places_of.setting(places, "picture_encoder"), string.copy(str.view(shown))]
-    add_all(look, pictures)
+  if array.len(items) > 0 and not places_of.there(str.view(shown)) {
+    var look: array<string> = [string.copy(str.view(engine)), "refs", places_of.setting(places, "picture_encoder"), string.copy(str.view(shown)),
+      "ears", places_of.setting(places, "sound_decoder"), places_of.setting(places, "sound_numbers")]
+    add_all(look, items)
     let _ = try stage(folder, "references", look)
   }
   let prefix: string = path.join(folder, "film")
-  var draw: array<string> = [string.copy(str.view(engine)), "draw", places_of.setting(places, "model"), digits(film.steps), digits(film_of.pictures(film.seconds)),
-    digits(film.height), digits(film.width), digits(film.seed), string.copy(str.view(prefix)), string.copy(str.view(words))]
-  if array.len(pictures) > 0 {
+  var draw: array<string> = [string.copy(str.view(engine)), "draw", places_of.setting(places, "model"), digits(film.steps), digits(film_of.pictures(film.seconds, film.fast)),
+    digits(film.height), digits(film.width), digits(film.seed), string.copy(str.view(prefix))]
+  // Several films at once: the same words for each; the engine gives every one the next seed and reads the model only once for all.
+  let copies: u64 = film_of.copies(film)
+  var c: u64 = 0
+  loop {
+    if c == copies { break }
+    array.push(draw, string.copy(str.view(words)))
+    c += 1
+  }
+  if array.len(items) > 0 {
     array.push(draw, "refs")
     array.push(draw, string.copy(str.view(shown)))
   }
@@ -117,30 +134,59 @@ fn make(places: ref<places_of.Places>, folder: str) -> result<bool, string> effe
     array.push(draw, "lora")
     array.push(draw, places_of.setting(places, "lora"))
   }
+  if film.fast {
+    array.push(draw, "fps")
+    array.push(draw, "25")
+  }
   if places_of.there(str.view(path.join(folder, "film.stop"))) { return result.ok(false) }
   try stage(folder, "draw", draw)
   if text.contains(str.view(proc.tail(str.view(path.join(folder, "draw.log")), 400)), "stopped after step") { return result.ok(false) }
+  c = 0
+  loop {
+    if c == copies { break }
+    let name: string = if c == 0 { string.copy(str.view(id)) } else { text.concat(text.concat(str.view(id), "-"), str.view(digits(c + 1))) }
+    let state: string = text.concat(text.concat(text.concat(str.view(prefix), "-"), str.view(digits(c + 1))), ".safetensors")
+    try finished(places, folder, film, str.view(name), str.view(state), film.seed + c)
+    c += 1
+  }
+  // Only the finished films stay; these are large and can be made again from the settings.
+  let gone1: result<unit, fs.error> = files.remove(str.view(words))
+  c = 0
+  loop {
+    if c == copies { break }
+    let gone2: result<unit, fs.error> = files.remove(str.view(text.concat(text.concat(text.concat(str.view(prefix), "-"), str.view(digits(c + 1))), ".safetensors")))
+    c += 1
+  }
+  result.ok(true)
+}
+
+// One drawn film with its sound, picture and settings among the finished ones. A film that is there already is not made again.
+fn finished(places: ref<places_of.Places>, folder: str, wish: ref<film_of.Film>, id: str, state: str, seed: u64) -> result<unit, string>
+    effects {alloc, fs.meta, fs.read, fs.write, process} {
+  let films: string = string.copy(str.view(struct.borrow(places, field=films)))
+  let settings: string = film_of.within(str.view(films), id, ".json")
+  if places_of.there(str.view(settings)) { return result.ok(()) }
+  let engine: string = places_of.setting(places, "engine")
+  let ffmpeg: string = places_of.setting(places, "ffmpeg")
   let raw: string = path.join(folder, "raw.mp4")
-  let state: string = text.concat(str.view(prefix), "-1.safetensors")
-  try stage(folder, "finish", [engine, "finish", string.copy(str.view(state)), places_of.setting(places, "picture_decoder"), places_of.setting(places, "sound_decoder"),
+  try stage(folder, "finish", [engine, "finish", string.copy(state), places_of.setting(places, "picture_decoder"), places_of.setting(places, "sound_decoder"),
     places_of.setting(places, "sound_numbers"), string.copy(str.view(raw))])
-  let movie: string = film_of.within(str.view(struct.borrow(places, field=films)), str.view(id), ".mp4")
+  let movie: string = film_of.within(str.view(films), id, ".mp4")
   var up: f64 = 0.0
-  if film.louder {
+  if wish.louder {
     try stage(folder, "sound", [string.copy(str.view(ffmpeg)), "-nostdin", "-i", string.copy(str.view(raw)), "-af", "volumedetect", "-vn", "-f", "null", "-"])
     up = lift(str.view(path.join(folder, "sound.log")))
   }
   var gain: string = text.concat("volume=", str.view(string.from_float(up)))
   string.append(gain, "dB")
   try stage(folder, "save", [string.copy(str.view(ffmpeg)), "-nostdin", "-y", "-loglevel", "error", "-i", raw, "-c:v", "copy", "-af", gain, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", string.copy(str.view(movie))])
-  try thumbnail(places, folder, str.view(id))
-  if not film_of.save(str.view(film_of.within(str.view(struct.borrow(places, field=films)), str.view(id), ".json")), str.view(film_of.encode(film))) {
-    return result.err(string.copy("the film's settings could not be saved"))
-  }
-  // Only the finished film stays; these two are large and can be made again from the settings.
-  let gone1: result<unit, fs.error> = files.remove(str.view(words))
-  let gone2: result<unit, fs.error> = files.remove(str.view(state))
-  result.ok(true)
+  try thumbnail(places, folder, id)
+  var kept: film_of.Film = match film_of.decode(str.view(film_of.encode(wish))) { some(v) => v, none => film_of.fresh() }
+  struct.set(kept, string.copy(id), field=id)
+  struct.set(kept, seed, field=seed)
+  struct.set(kept, 1, field=together)
+  if not film_of.save(str.view(settings), str.view(film_of.encode(kept))) { return result.err(string.copy("the film's settings could not be saved")) }
+  result.ok(())
 }
 
 fn thumbnail(places: ref<places_of.Places>, folder: str, id: str) -> result<unit, string> effects {alloc, fs.meta, fs.read, fs.write, process} {

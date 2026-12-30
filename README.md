@@ -23,7 +23,19 @@ In the list Films: Download, Star or unstar (films with a star stay at the top),
 
 ## References
 
-Up to eight pictures of a person, a thing or a place. Call them ref_1, ref_2 in the scene and in what happens; the film need not begin with them.
+Call them ref_1, ref_2 in the scene and in what happens; the film need not begin with them. Several files can be chosen at once.
+
+- **Pictures** (up to 50) of a person, a thing or a place that should look the same.
+- **Sounds** (up to 10, 2 to 30 seconds each, 60 together): a voice or a sound to go by. "The baker says with the voice of ref_1: ..."
+- **Films** (up to 10, 2 to 30 seconds each, 60 together): who is in it, how they look, move and, with `Hear reference films too`, sound.
+
+Reference pictures and films make every step longer; the estimate counts them. Sounds cost next to nothing.
+
+## Size, frame rate, several at once
+
+Two sizes are 720p. `25 pictures a second` makes movement smoother and has twice the pictures to draw. `Films at once` makes several films from the same
+words, each with the next seed; the model is read only once for all, so together they are quicker than one after another. The estimate says when a wish is
+larger than any film drawn on this card so far.
 
 ## Prompt Lab
 
