@@ -195,7 +195,11 @@ fn ask(app: ref<desk.Session>, state: ref<State>, button: str, seconds: u64, see
     array.push(pictures, string.copy(str.view(array.borrow(struct.borrow(state, field=pictures), i))))
     i += 1
   }
-  var question: lab.Question = lab.Question {system: system, turns: turns, instruction: lab.instruction(str.view(asked), str.view(typed), struct.borrow(state, field=draft)),
+  // A new idea begins clean; the prompt on the right is sent along when the talk goes on about it or a button works on it.
+  var clean: lab.Draft = lab.empty()
+  let fresh: bool = button == "lab_send" and (array.len(held) == 0 or not (fills or talking))
+  let told: string = if fresh { lab.instruction(str.view(asked), str.view(typed), clean) } else { lab.instruction(str.view(asked), str.view(typed), struct.borrow(state, field=draft)) }
+  var question: lab.Question = lab.Question {system: system, turns: turns, instruction: told,
     pictures: pictures, longest: if fills { 1000 } else { if talking { 600 } else { 1800 } }, warmth: 0.7, seed: seed}
   match lab.pack(question) {
     some(v) => { struct.set(state, v, field=question) }, none => { say(app, "The question could not be written")

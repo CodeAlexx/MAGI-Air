@@ -12,8 +12,8 @@ with Automation(B + B + '.' + B + 'pipe' + B + 'magi-air-test', connect_timeout=
             if any(w in s for w in ('Done', 'No answer', 'ended', 'Stopped')): break
             time.sleep(.3)
         print(f'--- {what}: {s} ({time.time()-t:.0f} s)')
-    ui.invoke('lab_cinematic'); wait('more cinematic'); print(text('lab_scene')[:500]); print(text('lab_moments'))
-    ui.invoke('lab_attach'); time.sleep(.6); ui.answer_file_dialog(paths=['C:' + B + 'MAGI-Air' + B + 'data' + B + 'pictures' + B + 'pip-one.png']); time.sleep(.6)
+    ui.set('nav_lab', True); time.sleep(.5); ui.invoke('lab_new'); ui.set('lab_talk', False); ui.set('lab_scene', ''); ui.set('lab_moments', ''); ui.set('lab_sounds', '')
+    ui.set('nav_lab', True); time.sleep(.5); ui.answer_file_dialog(paths=['C:' + B + 'MAGI-Air' + B + 'data' + B + 'pictures' + B + 'pip-one.png']); ui.invoke('lab_attach'); time.sleep(1.5)
     print(text('lab_pictures'))
     ui.invoke('lab_describe'); wait('describe'); print(text('lab_chat')[-700:])
     ui.set('lab_talk', True); ui.set('lab_input', 'He should find an umbrella. What could go wrong with it?'); ui.invoke('lab_send'); wait('talk'); print(text('lab_chat')[-600:])
