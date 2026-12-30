@@ -80,6 +80,62 @@ fn show_picture(app: ref<desk.Session>, film: ref<film_of.Film>) -> unit effects
   if some_file { write(app, "choose_picture", str.view(path.basename(file))) } else { write(app, "choose_picture", "Choose or drop a picture") }
 }
 
+// The references with the names the prompt uses for them; the first four are shown as pictures.
+fn show_references(app: ref<desk.Session>, film: ref<film_of.Film>) -> unit effects {alloc, net, time} {
+  var all: array<string> = film_of.references(film)
+  var names: string = string.new()
+  var i: u64 = 0
+  loop {
+    if i >= 4 and i >= array.len(all) { break }
+    let here: bool = i < array.len(all)
+    if i < 4 {
+      let widget: string = text.concat("ref_preview", str.view(digits(i + 1)))
+      let file: string = if here { string.copy(str.view(array.borrow(all, i))) } else { string.new() }
+      let sent: result<unit, string> = desk.picture(app, str.view(widget), str.view(file))
+      show(app, str.view(widget), here)
+    }
+    if here {
+      if i > 0 { string.append(names, "\n") }
+      string.append(names, "ref_")
+      string.append(names, str.view(digits(i + 1)))
+      string.append(names, "   ")
+      string.append(names, str.view(path.basename(str.view(array.borrow(all, i)))))
+    }
+    i += 1
+  }
+  if array.len(all) == 0 { string.append(names, "No references") }
+  write(app, "ref_names", str.view(names))
+}
+
+fn add_reference(app: ref<desk.Session>, film: ref<film_of.Film>, file: str) -> unit effects {alloc, net, time} {
+  if array.len(film_of.references(film)) >= 8 { say(app, "Eight references are the most")
+    return () }
+  var all: string = string.copy(str.view(struct.borrow(film, field=references)))
+  if str.len(str.view(all)) > 0 { string.append(all, "\n") }
+  string.append(all, file)
+  struct.set(film, all, field=references)
+  show_references(app, film)
+  show_estimate(app, film)
+  var line: string = text.concat("Call it ref_", str.view(digits(array.len(film_of.references(film)))))
+  string.append(line, " in the scene and in what happens")
+  say(app, str.view(line))
+}
+
+fn drop_reference(app: ref<desk.Session>, film: ref<film_of.Film>, every: bool) -> unit effects {alloc, net, time} {
+  var all: array<string> = film_of.references(film)
+  var left: string = string.new()
+  var i: u64 = 0
+  loop {
+    if every or i + 1 >= array.len(all) { break }
+    if i > 0 { string.append(left, "\n") }
+    string.append(left, str.view(array.borrow(all, i)))
+    i += 1
+  }
+  struct.set(film, left, field=references)
+  show_references(app, film)
+  show_estimate(app, film)
+}
+
 // Everything a film was made with goes back into the window; all of it can be changed again.
 fn show_film(app: ref<desk.Session>, film: ref<film_of.Film>) -> unit effects {alloc, net, time} {
   write_lines(app, "scene", str.view(struct.borrow(film, field=scene)))
@@ -96,6 +152,7 @@ fn show_film(app: ref<desk.Session>, film: ref<film_of.Film>) -> unit effects {a
   tick(app, "louder", film.louder)
   tick(app, "random", film.random)
   show_picture(app, film)
+  show_references(app, film)
   show_estimate(app, film)
 }
 
@@ -271,6 +328,7 @@ fn show_progress(app: ref<desk.Session>, folder: str, kind: str) -> unit effects
   let name: str = str.view(stage)
   var line: string = string.copy("Waiting for the graphics card")
   var part: f64 = 0.0
+  if name == "references" { line = string.copy("Reading the references") }
   if name == "picture" or name == "first" { line = string.copy("Reading the picture") }
   if name == "text" { line = string.copy("Reading the text") }
   if name == "finish" { line = string.copy("Making the pictures and the sound") }
@@ -570,9 +628,11 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
             lab_page.change(page, "lab_input", event)
             lab_page.action(app, page, places, "lab_send", str.view(picked), film.seconds, new_seed())
           }
+          if str.view(kind) == "drop" and (str.view(id) == "add_reference" or str.starts_with(str.view(id), "ref_preview")) { add_reference(app, film, str.view(desk.field(event, "value"))) }
           if str.view(kind) == "drop" and (str.view(id) == "choose_picture" or str.view(id) == "picture_preview") { chosen = desk.field(event, "value") }
           if str.view(kind) == "dialog" and not desk.boolean(event, "cancelled") {
             if str.view(id) == "picture" { chosen = desk.field(event, "value") }
+            if str.view(id) == "reference" { add_reference(app, film, str.view(desk.field(event, "value"))) }
             if str.view(id) == "caption" {
               match files.read_text(str.view(desk.field(event, "value"))) {
                 ok(source) => { write_lines(app, "scene", str.view(source))
@@ -635,6 +695,8 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
             }
             if str.starts_with(name, "lab_") { lab_page.action(app, page, places, name, str.view(picked), film.seconds, new_seed()) }
             if name == "choose_picture" or name == "picture_preview" { let sent: result<unit, string> = desk.dialog(app, "picture", "open", "Choose the first picture", "", "") }
+            if name == "add_reference" or str.starts_with(name, "ref_preview") { let sent: result<unit, string> = desk.dialog(app, "reference", "open", "Choose a picture of a person, a thing or a place", "", "") }
+            if name == "remove_reference" or name == "clear_references" { drop_reference(app, film, name == "clear_references") }
             if name == "clear_picture" {
               struct.set(film, string.new(), field=picture)
               show_picture(app, film)

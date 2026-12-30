@@ -1,6 +1,7 @@
 {
   "engine": "C:/MAGI-Air/engine/magi-engine.exe",
   "encoder": "E:/Models/MAGI-2-rest/Qwen3.5-27B-int8/text_encoders/qwen3.5_27b_int8_convrot.safetensors",
+  "encoder_eyes": "E:/Models/MAGI-2-rest/Qwen3.5-27B-int8/vision-bf16.safetensors",
   "tokenizer": "E:/Models/MAGI-2-rest/Qwen3.5-27B-int8/air-tokenizer",
   "model": "E:/Models/MAGI-2-ComfyUI/w4a8_sharded/model.safetensors.index.json",
   "lora": "C:/MAGI-Air/engine/fast-6-steps.safetensors",

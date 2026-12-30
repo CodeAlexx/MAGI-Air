@@ -9,12 +9,27 @@ import std.text as text
 pub type Film = struct {
   id: string, scene: string, events: string, sounds: string, picture: string,
   width: u64, height: u64, seconds: u64, steps: u64, seed: u64,
-  random: bool, lora: bool, attention: u64, louder: bool, remark: string
+  random: bool, lora: bool, attention: u64, louder: bool, remark: string,
+  references: string   // pictures the prompt calls ref_1, ref_2, ...: one file a line
 }
 
 pub fn fresh() -> Film effects {alloc} {
   Film {id: string.new(), scene: string.new(), events: string.new(), sounds: string.new(), picture: string.new(),
-    width: 960, height: 480, seconds: 15, steps: 6, seed: 42, random: true, lora: true, attention: 0, louder: true, remark: string.new()}
+    width: 960, height: 480, seconds: 15, steps: 6, seed: 42, random: true, lora: true, attention: 0, louder: true, remark: string.new(), references: string.new()}
+}
+
+/// The files of ref_1, ref_2, ... in their order.
+pub fn references(film: ref<Film>) -> array<string> effects {alloc} {
+  var out: array<string> = array.new()
+  var rows: array<string> = text.lines(str.view(struct.borrow(film, field=references)))
+  var i: u64 = 0
+  loop {
+    if i >= array.len(rows) { break }
+    let row: string = text.trim(str.view(array.borrow(rows, i)))
+    if str.len(str.view(row)) > 0 { array.push(out, row) }
+    i += 1
+  }
+  out
 }
 
 /// Pictures of a film: 12.5 a second, always 1 + 4 k.
@@ -23,14 +38,14 @@ pub fn pictures(seconds: u64) -> u64 effects {} { 1 + (seconds * 25 + 7) / 8 * 4
 /// The 8-bit way of drawing: 0 chooses by length (from 15 s on), 1 always, 2 never.
 pub fn eight_bits(film: ref<Film>) -> bool effects {} { film.attention == 1 or (film.attention == 0 and film.seconds >= 15) }
 
-/// Cells the model draws at once; time and memory follow them.
-pub fn cells(film: ref<Film>) -> u64 effects {} { film.width / 16 * (film.height / 16) * ((pictures(film.seconds) - 1) / 4 + 1) }
+/// Cells the model draws at once; time and memory follow them. A reference picture is always about 4,000 cells.
+pub fn cells(film: ref<Film>) -> u64 effects {alloc} { film.width / 16 * (film.height / 16) * ((pictures(film.seconds) - 1) / 4 + 1) + 4050 * array.len(references(film)) }
 
 /// The longest film drawn on this card so far was 30 s at 896 x 512.
 pub fn most_cells() -> u64 effects {} { 171000 }
 
 /// Seconds for one step, fitted to films measured on an Arc Pro B70 (5 s, 15 s and 30 s).
-pub fn step_seconds(film: ref<Film>) -> u64 effects {} {
+pub fn step_seconds(film: ref<Film>) -> u64 effects {alloc} {
   let n: f64 = cast.float(cells(film))
   let whole: f64 = 26.0 + 0.00079 * n + 0.00000001714 * n * n
   let drawn: f64 = if eight_bits(film) or film.seconds < 15 { whole } else { whole * 1.2 }
@@ -38,7 +53,7 @@ pub fn step_seconds(film: ref<Film>) -> u64 effects {} {
   cast.sat(if drawn < 58.0 { 58.0 } else { drawn })
 }
 
-pub fn estimate(film: ref<Film>) -> u64 effects {} { step_seconds(film) * film.steps + 140 }
+pub fn estimate(film: ref<Film>) -> u64 effects {alloc} { step_seconds(film) * film.steps + 140 }
 
 /// A length of time as a person says it.
 pub fn spoken(seconds: u64) -> string effects {alloc} {
@@ -70,6 +85,7 @@ pub fn encode(film: ref<Film>) -> string effects {alloc} {
   codec.field_u64(w, "attention", film.attention)
   codec.field_bool(w, "louder", film.louder)
   codec.field_text(w, "remark", str.view(struct.borrow(film, field=remark)))
+  codec.field_text(w, "references", str.view(struct.borrow(film, field=references)))
   codec.end_object(w)
   match codec.finish(w) { ok(value) => value, err(_) => string.copy("{}") }
 }
@@ -89,7 +105,7 @@ pub fn decode(source: str) -> option<Film> effects {alloc} {
   option.some(Film {id: words(d, "id"), scene: words(d, "scene"), events: words(d, "events"), sounds: words(d, "sounds"),
     picture: words(d, "picture"), width: count(d, "width", 960), height: count(d, "height", 480), seconds: count(d, "seconds", 15),
     steps: count(d, "steps", 6), seed: count(d, "seed", 42), random: flag(d, "random", true), lora: flag(d, "lora", true),
-    attention: count(d, "attention", 0), louder: flag(d, "louder", true), remark: words(d, "remark")})
+    attention: count(d, "attention", 0), louder: flag(d, "louder", true), remark: words(d, "remark"), references: words(d, "references")})
 }
 
 pub fn load(file: str) -> option<Film> effects {alloc, fs.read} {

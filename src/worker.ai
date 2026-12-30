@@ -44,6 +44,15 @@ fn lift(log: str) -> f64 effects {alloc, fs.meta, fs.read} {
   if up < 0.5 { 0.0 } else { if up > 12.0 { 12.0 } else { up } }
 }
 
+fn add_all(to: ref<array<string>>, more: ref<array<string>>) -> unit effects {alloc} {
+  var i: u64 = 0
+  loop {
+    if i >= array.len(more) { break }
+    array.push(to, string.copy(str.view(array.borrow(more, i))))
+    i += 1
+  }
+}
+
 fn make(places: ref<places_of.Places>, folder: str) -> result<bool, string> effects {alloc, fs.meta, fs.read, fs.write, process} {
   var film: film_of.Film = match film_of.load(str.view(path.join(folder, "film.json"))) { some(v) => v, none => { return result.err(string.copy("the job cannot be read")) } }
   let engine: string = places_of.setting(places, "engine")
@@ -64,13 +73,42 @@ fn make(places: ref<places_of.Places>, folder: str) -> result<bool, string> effe
     try stage(folder, "picture", [string.copy(str.view(ffmpeg)), "-nostdin", "-y", "-loglevel", "error", "-i", picture, "-vf", filter, "-frames:v", "1", string.copy(str.view(fitted))])
     let _ = try stage(folder, "first", [string.copy(str.view(engine)), "first", fitted, digits(film.width), digits(film.height), places_of.setting(places, "picture_encoder"), string.copy(str.view(begins))])
   }
+  // The reference pictures: the text is read together with them, and the drawing sees them in every step.
+  var sources: array<string> = film_of.references(film)
+  let shown: string = path.join(folder, "refs.safetensors")
+  var pictures: array<string> = array.new()
+  var r: u64 = 0
+  loop {
+    if r >= array.len(sources) { break }
+    let png: string = path.join(folder, text.concat(text.concat("ref-", str.view(digits(r + 1))), ".png"))
+    if not places_of.there(str.view(png)) {
+      let _ = try stage(folder, "references", [string.copy(str.view(ffmpeg)), "-nostdin", "-y", "-loglevel", "error", "-i", string.copy(str.view(array.borrow(sources, r))), "-vf", "format=rgb24", "-frames:v", "1", string.copy(str.view(png))])
+    }
+    array.push(pictures, png)
+    r += 1
+  }
   let words: string = path.join(folder, "text.safetensors")
   if not places_of.there(str.view(words)) {
-    let _ = try stage(folder, "text", [string.copy(str.view(engine)), "text", places_of.setting(places, "encoder"), places_of.setting(places, "tokenizer"), caption, string.copy(str.view(words))])
+    var ask: array<string> = [string.copy(str.view(engine)), "text", places_of.setting(places, "encoder"), places_of.setting(places, "tokenizer"), caption, string.copy(str.view(words))]
+    if array.len(pictures) > 0 {
+      array.push(ask, "refs")
+      array.push(ask, places_of.setting(places, "encoder_eyes"))
+      add_all(ask, pictures)
+    }
+    let _ = try stage(folder, "text", ask)
+  }
+  if array.len(pictures) > 0 and not places_of.there(str.view(shown)) {
+    var look: array<string> = [string.copy(str.view(engine)), "refs", places_of.setting(places, "picture_encoder"), string.copy(str.view(shown))]
+    add_all(look, pictures)
+    let _ = try stage(folder, "references", look)
   }
   let prefix: string = path.join(folder, "film")
   var draw: array<string> = [string.copy(str.view(engine)), "draw", places_of.setting(places, "model"), digits(film.steps), digits(film_of.pictures(film.seconds)),
     digits(film.height), digits(film.width), digits(film.seed), string.copy(str.view(prefix)), string.copy(str.view(words))]
+  if array.len(pictures) > 0 {
+    array.push(draw, "refs")
+    array.push(draw, string.copy(str.view(shown)))
+  }
   if places_of.there(str.view(begins)) {
     array.push(draw, "first")
     array.push(draw, string.copy(str.view(begins)))

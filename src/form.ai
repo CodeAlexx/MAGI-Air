@@ -74,7 +74,20 @@ fn shape(width: u64, height: u64) -> string effects {alloc} {
 pub fn caption(film: ref<film_of.Film>) -> string effects {alloc} {
   let raw: string = text.trim(str.view(struct.borrow(film, field=scene)))
   if text.contains(str.view(raw), "# global_layer") { return raw }
-  let scene: string = text.replace(str.view(raw), "\n", " ")
+  var scene: string = text.replace(str.view(raw), "\n", " ")
+  // A reference nobody speaks of would be left out of the film.
+  let shown: u64 = array.len(film_of.references(film))
+  var k: u64 = 1
+  loop {
+    if k > shown { break }
+    let name: string = text.concat("ref_", str.view(string.from_int(cast.sat(k))))
+    if not text.contains(str.view(scene), str.view(name)) and not text.contains(str.view(struct.borrow(film, field=events)), str.view(name)) {
+      put(scene, " ")
+      put(scene, str.view(name))
+      put(scene, " is in the film, looking exactly as in its picture.")
+    }
+    k += 1
+  }
   var rows: array<string> = beats(str.view(struct.borrow(film, field=events)), str.view(scene))
   let sounds: string = text.replace(str.view(text.trim(str.view(struct.borrow(film, field=sounds)))), "\n", " ")
   let tenths: u64 = film.seconds * 10
