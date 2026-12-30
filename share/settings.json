@@ -7,7 +7,7 @@
   "lora": "C:/MAGI-Air/engine/fast-6-steps.safetensors",
   "picture_encoder": "E:/Models/MAGI-2-rest/wan22",
   "picture_decoder": "E:/Models/MAGI-2-rest/turbo_vae/model.safetensors",
-  "sound_decoder": "E:/Models/MAGI-2-rest/ear_vae/ear_vae_44k_decoder.safetensors",
+  "sound_decoder": "E:/Models/MAGI-2-rest/ear_vae/ear_vae_44k.safetensors",
   "sound_numbers": "E:/Models/MAGI-2-rest/audio_latent_stats.safetensors",
   "ffmpeg": "C:/MAGI-Air/engine/ffmpeg.exe",
   "ffprobe": "C:/MAGI-Air/engine/ffprobe.exe",
