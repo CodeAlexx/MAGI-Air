@@ -801,13 +801,13 @@ fn window(args: view<str>, places: ref<places_of.Places>, program: str) -> i32
               struct.set(film, string.copy(str.view(struct.borrow(draft, field=moments))), field=events)
               struct.set(film, string.copy(str.view(struct.borrow(draft, field=sounds))), field=sounds)
               let shown: ref<array<string>> = struct.borrow(page, field=pictures)
-              // One picture alone is the beginning of the film; several are only something to talk about.
-              if array.len(shown) == 1 and str.len(str.view(struct.borrow(film, field=picture))) == 0 { struct.set(film, string.copy(str.view(array.borrow(shown, 0))), field=picture) }
+              // One picture alone is the beginning of the film: the prompt was written for it, so it takes the place of another one. Several are only something to talk about.
+              if array.len(shown) == 1 { struct.set(film, string.copy(str.view(array.borrow(shown, 0))), field=picture) }
               show_film(app, places, film)
               let s2: result<unit, string> = desk.set_string(app, "pages", "visible-child-name", "films")
               tick(app, "nav_films", true)
               tick(app, "nav_lab", false)
-              say(app, "The prompt is here. Generate when you like it.")
+              say(app, if array.len(shown) == 1 { "The prompt is here, and the lab's picture is the first one of the film. Generate when you like it." } else { "The prompt is here. Generate when you like it." })
             }
             if name == "lab_fetch" {
               struct.set(page, lab.Draft {scene: string.copy(str.view(struct.borrow(film, field=scene))), moments: string.copy(str.view(struct.borrow(film, field=events))),

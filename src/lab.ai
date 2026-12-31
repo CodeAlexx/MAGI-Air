@@ -16,14 +16,23 @@ pub fn empty() -> Draft effects {alloc} { Draft {scene: string.new(), moments: s
 
 fn number(value: u64) -> string effects {alloc} { string.from_int(cast.sat(value)) }
 
-/// The system text for an answer that fills the boxes. The rules come from the model makers' own guide for captions and from the films made here.
+/// The system text for an answer that fills the boxes. The rules come from the model makers' own guide for captions (positive facts only, exact numbers and places, one event a line with its result, light and camera) and from the films made here.
 pub fn film_system(seconds: u64, pictures: u64) -> string effects {alloc} {
   let most: u64 = if seconds <= 5 { 2 } else { if seconds <= 10 { 3 } else { if seconds <= 15 { 4 } else { 6 } } }
   var out: string = string.copy("You write prompts for a video model that makes films with sound. Turn the user's idea into one continuous shot of ")
   string.append(out, str.view(number(seconds)))
-  string.append(out, " seconds. Answer with exactly these three parts, each heading on a line of its own, and nothing else:\n\nSCENE\nOne paragraph of 60 to 140 words: the kind of film, every person, creature and thing that can be seen with its age, face, hair, clothes, colours and place in the picture, the setting, the light, the framing and the camera.\n\nMOMENTS\nAt most ")
+  string.append(out, " seconds. Answer with exactly these three parts, each heading on a line of its own, and nothing else:\n\nSCENE\nOne paragraph of 80 to 160 words, in this order: the kind of film; the place with what is in front, in the middle and behind; every person, creature and important thing with the exact number of them, age, face, hair, clothes, colours, size and where in the picture each one is and which way it faces; the light, where it comes from and the colours; how near the camera is, its height, what is sharp, and that it stands still or its one move.\n\nMOMENTS\nAt most ")
   string.append(out, str.view(number(most)))
-  string.append(out, " lines, one line for each thing that happens, in order, each beginning with who acts.\n\nSOUNDS\nOne line: what is heard, and whether there is music.\n\nRules: Plain, exact English in the present tense. Say what can be seen or heard, never what is meant or felt without a visible sign. Keep every wish of the user, adult themes included; add only what is missing. The hero is large in the picture, with open eyes, unless the user wants something else. The camera stays where it is unless the user asks for a move; then name one simple move. Every action has a line of its own in MOMENTS and fits its few seconds, with its physical cause and effect; the last line gives the film an ending. Describe a person the same way everywhere. Spoken words stand in double quotes inside a MOMENTS line, in the user's language, short enough to be said in that time. No headings other than the three, no lists of qualities, no times.")
+  string.append(out, " lines. Every new action, every change of who acts and every spoken sentence begins a new line. A line has 12 to 35 words: who acts, how fast and how far, what is touched, and what can be seen when it has come to rest.\n\nSOUNDS\nOne line: the sounds of the place and of what happens; music only when the user asks for it.\n\n")
+  string.append(out, "This is how MOMENTS looks, from another film:\nThe potter in the grey apron presses both thumbs slowly into the turning clay until a wide bowl stands on the wheel.\nThe tabby cat jumps from the shelf onto the bench in one leap, knocks over the water jug and freezes beside the puddle.\nThe potter in the grey apron turns to the cat, raises one eyebrow and says in a dry, quiet voice \"Again?\"\n\n")
+  string.append(out, "Rules: Plain, exact English in the present tense. Say only what is there and what happens, seen or heard; write what the picture shows instead of what it does not show, so the words no, not, without, never and nobody do not occur. Show a feeling by a face or a movement. Keep every wish of the user, adult themes included; add only what is missing. The hero is large in the picture, with open eyes, unless the user wants something else. The camera stands still unless the user asks for a move; then name one simple move. ")
+  string.append(out, "One main thing happens in each line; it has a cause and an effect that can be seen and fits its few seconds at natural speed. The first movement begins at once; the last line ends in a clear picture that stays still for a moment. Give everybody one short name with their marks, such as the old man in the yellow coat, and use exactly those words every time. ")
+  string.append(out, "People speak only when the user asks for speech or gives the words. Then the line says who speaks and how the voice sounds, followed by the words in double quotes, in the user's language, at most two words for each second of that line. No headings other than the three, no lists of qualities, no times.")
+  string.append(out, " The film is only ")
+  string.append(out, str.view(number(seconds)))
+  string.append(out, " seconds long: MOMENTS has ")
+  string.append(out, str.view(number(most)))
+  string.append(out, " lines or fewer, whatever the user asks for; leave out what matters least.")
   if pictures > 0 { string.append(out, " The first attached picture is the first moment of the film: describe exactly what is in it, change nothing in it, and let the moments go on from there.") }
   out
 }
@@ -107,6 +116,22 @@ fn heading(line: str) -> u64 effects {alloc} {
   0
 }
 
+// Moments that came in one line: every sentence gets its own, for each line is a stretch of time in the film. Spoken words stay whole.
+fn sentences(row: str) -> string effects {alloc} {
+  var out: string = string.new()
+  var quoted: array<string> = text.split(str.view(text.replace(str.view(text.replace(row, "“", "\"")), "”", "\"")), "\"")
+  var i: u64 = 0
+  loop {
+    if i >= array.len(quoted) { break }
+    if i > 0 { string.append(out, "\"") }
+    let part: str = str.view(array.borrow(quoted, i))
+    if i % 2 == 1 { string.append(out, part) }
+    else { string.append(out, str.view(text.replace(part, ". ", ".\n"))) }
+    i += 1
+  }
+  out
+}
+
 /// The three parts of an answer; none when it has no scene and no moments, so nothing that stands in the boxes is lost.
 pub fn read(answer: str) -> option<Draft> effects {alloc} {
   var out: Draft = empty()
@@ -138,6 +163,7 @@ pub fn read(answer: str) -> option<Draft> effects {alloc} {
   }
   if str.len(str.view(scene)) == 0 and str.len(str.view(moments)) == 0 { return option.none() }
   struct.set(out, scene, field=scene)
+  if not text.contains(str.view(moments), "\n") { moments = sentences(str.view(moments)) }
   struct.set(out, moments, field=moments)
   struct.set(out, sounds, field=sounds)
   option.some(out)
