@@ -261,6 +261,32 @@ fn coded(argv: ref<array<string>>, filter: str, quality: str) -> unit effects {a
   }
 }
 
+// How bright a film is on average, 16 to 235; two pictures of every second are measured.
+fn brightness(places: ref<places_of.Places>, folder: str, name: str, film: str) -> result<f64, string> effects {alloc, fs.meta, fs.read, fs.write, process} {
+  try stage(folder, name, [places_of.setting(places, "ffmpeg"), "-nostdin", "-loglevel", "error", "-i", string.copy(film), "-an",
+    "-vf", "fps=2,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-", "-f", "null", "-"])
+  let said: string = match files.read_text(str.view(path.join(folder, str.view(text.concat(name, ".log"))))) {
+    ok(v) => v, err(_) => { return result.err(string.copy("the film's brightness could not be read")) } }
+  var parts: array<string> = text.split(str.view(said), "YAVG=")
+  var total: f64 = 0.0
+  var k: u64 = 1
+  loop {
+    if k >= array.len(parts) { break }
+    var lines: array<string> = text.split(str.view(array.borrow(parts, k)), "\n")
+    total += match text.parse_f64(text.trim(str.view(array.borrow(lines, 0)))) { some(v) => v, none => { return result.err(string.copy("the film's brightness could not be read")) } }
+    k += 1
+  }
+  if k < 2 { return result.err(string.copy("the film's brightness could not be read")) }
+  result.ok(total / cast.float(k - 1))
+}
+
+// The refiner makes a film one or two steps of 255 darker: so many steps go on again, none of them on black and white.
+fn brighter(steps: i64) -> string effects {alloc} {
+  var filter: string = text.concat("lutyuv=y='val+(", str.view(string.from_int(steps)))
+  string.append(filter, ")*clip((val-16)/16,0,1)*clip((235-val)/16,0,1)'")
+  filter
+}
+
 // MAGI's own upscaler: the film is read back in, drawn anew about twice as large with 25 pictures a second, and gets its own sound again.
 // It is made for films of 896 x 512; any other is read in at about that size.
 fn refine(places: ref<places_of.Places>, folder: str, id: str, from: str) -> result<bool, string> effects {alloc, fs.meta, fs.read, fs.write, process} {
@@ -331,8 +357,12 @@ fn refine(places: ref<places_of.Places>, folder: str, id: str, from: str) -> res
   let shown: u64 = if framed { evens(1920.0 * cast.float(inner) / 896.0) } else { large_w }
   let height: f64 = cast.float(shown) * high / wide
   let off: f64 = height / cast.float(large_h)
-  var saving: array<string> = [places_of.setting(places, "ffmpeg"), "-nostdin", "-y", "-loglevel", "error", "-i", raw, "-i", source, "-map", "0:v:0", "-map", "1:a:0?"]
-  if framed or off < 0.99 or off > 1.01 {
+  var saving: array<string> = [places_of.setting(places, "ffmpeg"), "-nostdin", "-y", "-loglevel", "error", "-i", string.copy(str.view(raw)), "-i", string.copy(str.view(source)), "-map", "0:v:0", "-map", "1:a:0?"]
+  let before: f64 = try brightness(places, folder, "bright-before", str.view(source))
+  let after: f64 = try brightness(places, folder, "bright-after", str.view(raw))
+  let missing: f64 = before - after
+  let steps: i64 = if missing > 8.0 or missing < -8.0 { 0 } else { cast.sat(math.round(missing)) }
+  if framed or off < 0.99 or off > 1.01 or steps != 0 {
     var filter: string = text.concat("crop=", str.view(digits(shown)))
     string.append(filter, ":")
     string.append(filter, str.view(digits(large_h)))
@@ -343,6 +373,10 @@ fn refine(places: ref<places_of.Places>, folder: str, id: str, from: str) -> res
       string.append(filter, str.view(digits(evens(height))))
       string.append(filter, ":")
       string.append(filter, EXACT)
+    }
+    if steps != 0 {
+      string.append(filter, ",")
+      string.append(filter, str.view(brighter(steps)))
     }
     string.append(filter, ",setsar=1")
     coded(saving, str.view(filter), "14")

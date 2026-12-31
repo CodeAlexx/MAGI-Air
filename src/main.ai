@@ -420,7 +420,7 @@ fn show_progress(app: ref<desk.Session>, folder: str, kind: str) -> unit effects
   if name == "picture" or name == "first" { line = string.copy("Reading the picture") }
   if name == "text" { line = string.copy("Reading the text") }
   if name == "finish" { line = string.copy("Making the pictures and the sound") }
-  if name == "sound" or name == "save" or name == "thumbnail" or name == "size" { line = string.copy("Saving") }
+  if name == "sound" or name == "save" or name == "bright-before" or name == "bright-after" or name == "thumbnail" or name == "size" { line = string.copy("Saving") }
   if name == "upscale" { line = string.copy("Making the film twice as large") }
   if name == "join" { line = string.copy("Joining the films") }
   if name == "read" { line = string.copy("Reading the film") }
@@ -448,7 +448,7 @@ fn show_progress(app: ref<desk.Session>, folder: str, kind: str) -> unit effects
     }
     if places_of.there(str.view(path.join(folder, "refined.safetensors.stop"))) { string.append(line, "  ·  stops after this part") }
   }
-  if name == "finish" or name == "sound" or name == "save" or name == "thumbnail" { part = 0.95 }
+  if name == "finish" or name == "sound" or name == "save" or name == "bright-before" or name == "bright-after" or name == "thumbnail" { part = 0.95 }
   if name == "draw" and kind == "film" {
     match film_of.load(str.view(path.join(folder, "film.json"))) {
       some(film) => {

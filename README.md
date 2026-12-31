@@ -40,7 +40,7 @@ larger than any film drawn on this card so far.
 ## MAGI refiner
 
 Draws a finished film anew at about 1080p with 25 pictures a second; the original and its sound stay. About 10 minutes for 5 seconds of film, 35 for 15.
-It draws cleanly only at a few sizes, so the program picks one and gives the film its own shape back.
+It draws cleanly only at a few sizes, so the program picks one and gives the film its own shape back. It also puts back the little brightness the refiner takes away, measured against the original.
 
 ## Prompt Lab
 
