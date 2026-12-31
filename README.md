@@ -45,8 +45,9 @@ It draws cleanly only at a few sizes, so the program picks one and gives the fil
 ## Prompt Lab
 
 The second page (Ctrl+2). Write a rough idea and press Enter: a language model on this PC makes the full prompt, in the same three boxes. `Richer`, `Shorter`
-and `More cinematic` change it, or change it by hand; `Use in Films` takes it over. With a picture the prompt begins from what is in the picture, and that
-picture becomes the first one of the film. `Just talk about it first` is for thinking an idea over; `Write the prompt` then makes the prompt from the talk.
+and `More cinematic` change it, or change it by hand; `Use in Films` takes it over. Below the pictures you choose what they are for. `The beginning of the film`: the prompt begins from what
+is in the picture, and a single picture becomes the first one of the film. `References`: people, things and places (up to 8 pictures here) that the prompt calls ref_1, ref_2; they go to
+Films as its references, and `Take from Films` brings them along. `Just talk about it first` is for thinking an idea over; `Write the prompt` then makes the prompt from the talk.
 `Add the chosen film` and `Compare the film with the prompt` say what a finished film has missed. The length of the film is the one set on the page Films.
 
 The language model and the films share the graphics card, so they wait for each other: while a film is drawn, the lab waits. The models are listed under

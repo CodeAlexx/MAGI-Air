@@ -44,9 +44,10 @@ pub fn is_sound(one: ref<Reference>) -> bool effects {} { match struct.borrow(on
 pub fn is_film(one: ref<Reference>) -> bool effects {} { match struct.borrow(one, field=kind) { Film => true, Sound => false, Picture => false } }
 
 /// ref_1, ref_2, ... in their order.
-pub fn references(film: ref<Film>) -> array<Reference> effects {alloc} {
+pub fn references(film: ref<Film>) -> array<Reference> effects {alloc} { listed(str.view(struct.borrow(film, field=references))) }
+fn listed(source: str) -> array<Reference> effects {alloc} {
   var out: array<Reference> = array.new()
-  var rows: array<string> = text.lines(str.view(struct.borrow(film, field=references)))
+  var rows: array<string> = text.lines(source)
   var i: u64 = 0
   loop {
     if i >= array.len(rows) { break }
@@ -57,6 +58,83 @@ pub fn references(film: ref<Film>) -> array<Reference> effects {alloc} {
     let long: u64 = if array.len(parts) > 1 { match text.parse_u64(str.view(text.trim(str.view(array.borrow(parts, 1))))) { some(v) => v, none => 0 } } else { 0 }
     let kind: Kind = kind_of(str.view(file))
     array.push(out, Reference {file: file, kind: kind, hundredths: long})
+  }
+  out
+}
+
+/// The references of a film with these pictures. When its first pictures are these already, nothing changes; otherwise these take the
+/// place of its pictures and come first, and its sounds and films follow.
+pub fn with_pictures(film: ref<Film>, pictures: ref<array<string>>) -> string effects {alloc} {
+  var all: array<Reference> = references(film)
+  var same: u64 = 0
+  var i: u64 = 0
+  loop {
+    if i >= array.len(all) or same >= array.len(pictures) { break }
+    let one: ref<Reference> = array.borrow(all, i)
+    i += 1
+    if not is_picture(one) { continue }
+    if str.view(struct.borrow(one, field=file)) != str.view(array.borrow(pictures, same)) { break }
+    same += 1
+  }
+  if same == array.len(pictures) { return string.copy(str.view(struct.borrow(film, field=references))) }
+  var out: string = string.new()
+  i = 0
+  loop {
+    if i >= array.len(pictures) { break }
+    if i > 0 { string.append(out, "\n") }
+    string.append(out, str.view(array.borrow(pictures, i)))
+    i += 1
+  }
+  i = 0
+  loop {
+    if i >= array.len(all) { break }
+    let one: ref<Reference> = array.borrow(all, i)
+    i += 1
+    if is_picture(one) { continue }
+    string.append(out, "\n")
+    string.append(out, str.view(struct.borrow(one, field=file)))
+    string.append(out, "\t")
+    string.append(out, str.view(string.from_int(cast.sat(one.hundredths))))
+  }
+  out
+}
+
+/// The number in ref_N of each of the first `most` pictures.
+pub fn picture_numbers(source: str, most: u64) -> array<u64> effects {alloc} {
+  var all: array<Reference> = listed(source)
+  var out: array<u64> = array.new()
+  var i: u64 = 0
+  loop {
+    if i >= array.len(all) or array.len(out) >= most { break }
+    if is_picture(array.borrow(all, i)) { array.push(out, i + 1) }
+    i += 1
+  }
+  out
+}
+
+/// For the language model: which attached picture has which name, and what else the film goes by. Empty without pictures.
+pub fn told(source: str, attached: u64) -> string effects {alloc} {
+  var all: array<Reference> = listed(source)
+  var out: string = string.new()
+  var seen: u64 = 0
+  var i: u64 = 0
+  loop {
+    if i >= array.len(all) or attached == 0 { break }
+    let one: ref<Reference> = array.borrow(all, i)
+    let name: string = text.concat("ref_", str.view(string.from_int(cast.sat(i + 1))))
+    i += 1
+    if is_picture(one) and seen < attached {
+      seen += 1
+      string.append(out, " Attached picture ")
+      string.append(out, str.view(string.from_int(cast.sat(seen))))
+      string.append(out, " is ")
+      string.append(out, str.view(name))
+      string.append(out, ".")
+    } else {
+      string.append(out, " ")
+      string.append(out, str.view(name))
+      string.append(out, if is_sound(one) { " is a sound or a voice to go by." } else { if is_film(one) { " is a film to go by, which you cannot see." } else { " is one more picture, which you cannot see." } })
+    }
   }
   out
 }

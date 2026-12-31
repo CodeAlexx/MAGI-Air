@@ -17,7 +17,7 @@ pub fn empty() -> Draft effects {alloc} { Draft {scene: string.new(), moments: s
 fn number(value: u64) -> string effects {alloc} { string.from_int(cast.sat(value)) }
 
 /// The system text for an answer that fills the boxes. The rules come from the model makers' own guide for captions (positive facts only, exact numbers and places, one event a line with its result, light and camera) and from the films made here.
-pub fn film_system(seconds: u64, pictures: u64) -> string effects {alloc} {
+pub fn film_system(seconds: u64, pictures: u64, names: str) -> string effects {alloc} {
   let most: u64 = if seconds <= 5 { 2 } else { if seconds <= 10 { 3 } else { if seconds <= 15 { 4 } else { 6 } } }
   var out: string = string.copy("You write prompts for a video model that makes films with sound. Turn the user's idea into one continuous shot of ")
   string.append(out, str.view(number(seconds)))
@@ -33,7 +33,16 @@ pub fn film_system(seconds: u64, pictures: u64) -> string effects {alloc} {
   string.append(out, " seconds long: MOMENTS has ")
   string.append(out, str.view(number(most)))
   string.append(out, " lines or fewer, whatever the user asks for; leave out what matters least.")
-  if pictures > 0 { string.append(out, " The first attached picture is the first moment of the film: describe exactly what is in it, change nothing in it, and let the moments go on from there.") }
+  if str.len(names) > 0 { string.append(out, str.view(references_told(names))) }
+  else { if pictures > 0 { string.append(out, " The first attached picture is the first moment of the film: describe exactly what is in it, change nothing in it, and let the moments go on from there.") } }
+  out
+}
+
+/// Pictures that say who and what is in the film, without being its beginning. The film model knows them only by these names.
+pub fn references_told(names: str) -> string effects {alloc} {
+  var out: string = string.copy(" The attached pictures are references: they show who, what or which place is in the film, and none of them is a moment of it.")
+  string.append(out, names)
+  string.append(out, " Write these names exactly so, with the underscore. The first time each one comes up, in SCENE, say what it is and add its name, such as: the old man of ref_1 in the kitchen of ref_2; use every name at least once. Describe the face, hair, clothes, shape and colours as they are in the picture. The pose, the action, the light and the framing are new and follow the user's idea; the background of a picture of a person or a thing, and what somebody holds there, stay out of the film unless the user names them. Say nothing about pictures or references otherwise.")
   out
 }
 

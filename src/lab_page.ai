@@ -15,13 +15,14 @@ import "places.ai" as places_of
 
 pub type State = struct {
   draft: lab.Draft, turns: array<lab.Turn>, pictures: array<string>, typed: string, talk: bool, task: u64, model: u64,
+  role: u64,  // what the pictures are for: 0 the beginning of the film, 1 references
   question: string,  // the encoded question that waits for its answer; empty when nothing is asked
   shown: string, fills: bool, since: u64, stopping: bool,
   folder: string, folder_model: u64
 }
 
 pub fn create(places: ref<places_of.Places>) -> State effects {alloc, fs.read} {
-  State {draft: lab.load(str.view(draft_file(places))), turns: array.new(), pictures: array.new(), typed: string.new(), talk: false, task: 0, model: 0,
+  State {draft: lab.load(str.view(draft_file(places))), turns: array.new(), pictures: array.new(), typed: string.new(), talk: false, task: 0, model: 0, role: 0,
     question: string.new(), shown: string.new(), fills: false, since: 0, stopping: false, folder: string.new(), folder_model: 0}
 }
 
@@ -76,13 +77,23 @@ fn show_talk(app: ref<desk.Session>, state: ref<State>) -> unit effects {alloc, 
   write(app, "lab_chat", str.view(out))
 }
 
-fn show_pictures(app: ref<desk.Session>, state: ref<State>) -> unit effects {alloc, net, time} {
+/// Whether the pictures go to the film as references.
+pub fn as_references(state: ref<State>) -> bool effects {} { state.role == 1 and array.len(struct.borrow(state, field=pictures)) > 0 }
+
+pub fn show_pictures(app: ref<desk.Session>, state: ref<State>, film: ref<film_of.Film>) -> unit effects {alloc, net, time} {
   let pictures: ref<array<string>> = struct.borrow(state, field=pictures)
+  let planned: string = film_of.with_pictures(film, pictures)
+  var numbers: array<u64> = film_of.picture_numbers(str.view(planned), array.len(pictures))
   var out: string = string.new()
   var i: u64 = 0
   loop {
     if i >= array.len(pictures) { break }
     if i > 0 { string.append(out, "\n") }
+    if as_references(state) and i < array.len(numbers) {
+      string.append(out, "ref_")
+      string.append(out, str.view(string.from_int(cast.sat(array.get(numbers, i)))))
+      string.append(out, "   ")
+    }
     string.append(out, str.view(path.basename(str.view(array.borrow(pictures, i)))))
     i += 1
   }
@@ -93,7 +104,7 @@ fn show_pictures(app: ref<desk.Session>, state: ref<State>) -> unit effects {all
   write(app, "lab_pictures", str.view(out))
 }
 
-pub fn show(app: ref<desk.Session>, state: ref<State>, places: ref<places_of.Places>) -> unit effects {alloc, net, time} {
+pub fn show(app: ref<desk.Session>, state: ref<State>, places: ref<places_of.Places>, film: ref<film_of.Film>) -> unit effects {alloc, net, time} {
   var out: codec.Writer = desk.command("items", "lab_model")
   codec.key(out, "items")
   codec.begin_array(out)
@@ -112,7 +123,7 @@ pub fn show(app: ref<desk.Session>, state: ref<State>, places: ref<places_of.Pla
   let sent: result<unit, string> = desk.submit(app, out)
   show_draft(app, state)
   show_talk(app, state)
-  show_pictures(app, state)
+  show_pictures(app, state, film)
 }
 
 pub fn change(state: ref<State>, id: str, event: ref<json.Document>) -> unit effects {alloc} {
@@ -121,6 +132,7 @@ pub fn change(state: ref<State>, id: str, event: ref<json.Document>) -> unit eff
   if id == "lab_talk" { state.talk = desk.boolean(event, "value") }
   if id == "lab_task" { state.task = whole }
   if id == "lab_model" { state.model = whole }
+  if id == "lab_role" { state.role = whole }
   if id == "lab_input" { struct.set(state, string.copy(str.view(value)), field=typed) }
   let draft: ref<lab.Draft> = struct.borrow(state, field=draft)
   if id == "lab_scene" { struct.set(draft, string.copy(str.view(value)), field=scene) }
@@ -128,26 +140,54 @@ pub fn change(state: ref<State>, id: str, event: ref<json.Document>) -> unit eff
   if id == "lab_sounds" { struct.set(draft, string.copy(str.view(value)), field=sounds) }
 }
 
-pub fn attach(app: ref<desk.Session>, state: ref<State>, file: str) -> unit effects {alloc, net, time} {
+pub fn attach(app: ref<desk.Session>, state: ref<State>, film: ref<film_of.Film>, file: str) -> unit effects {alloc, net, time} {
+  if str.len(file) == 0 { return () }
+  let kind: film_of.Kind = film_of.kind_of(file)
+  let more: film_of.Reference = film_of.Reference {file: string.copy(file), kind: kind, hundredths: 0}
+  if not film_of.is_picture(more) { say(app, "The lab looks at pictures only; add sounds and films as references on the page Films")
+    return () }
   if array.len(struct.borrow(state, field=pictures)) >= 8 { say(app, "Eight pictures are the most")
     return () }
   array.push(struct.borrow(state, field=pictures), string.copy(file))
-  show_pictures(app, state)
+  show_pictures(app, state, film)
+}
+
+fn set_role(app: ref<desk.Session>, state: ref<State>, role: u64) -> unit effects {alloc, net, time} {
+  state.role = role
+  let sent: result<unit, string> = desk.set_number(app, "lab_role", "selected", if role == 1 { 1.0 } else { 0.0 })
+}
+
+/// The film's reference pictures come along with its prompt when the lab has no pictures of its own.
+pub fn take_references(app: ref<desk.Session>, state: ref<State>, film: ref<film_of.Film>) -> unit effects {alloc, net, time} {
+  if array.len(struct.borrow(state, field=pictures)) > 0 { return () }
+  var all: array<film_of.Reference> = film_of.references(film)
+  var i: u64 = 0
+  loop {
+    if i >= array.len(all) or array.len(struct.borrow(state, field=pictures)) >= 8 { break }
+    let one: ref<film_of.Reference> = array.borrow(all, i)
+    if film_of.is_picture(one) { array.push(struct.borrow(state, field=pictures), string.copy(str.view(struct.borrow(one, field=file)))) }
+    i += 1
+  }
+  if array.len(struct.borrow(state, field=pictures)) == 0 { return () }
+  set_role(app, state, 1)
+  show_pictures(app, state, film)
+  say(app, "The prompt and its reference pictures are here")
 }
 
 // Six pictures spread over a film, for the comparison with its prompt.
-fn attach_film(app: ref<desk.Session>, state: ref<State>, places: ref<places_of.Places>, film: str) -> unit effects {alloc, fs.meta, fs.read, net, process, time} {
-  if str.len(film) == 0 { say(app, "Choose a film on the page Films first")
+fn attach_film(app: ref<desk.Session>, state: ref<State>, places: ref<places_of.Places>, film: ref<film_of.Film>, chosen: str) -> unit effects {alloc, fs.meta, fs.read, net, process, time} {
+  if str.len(chosen) == 0 { say(app, "Choose a film on the page Films first")
     return () }
   let films: string = string.copy(str.view(struct.borrow(places, field=films)))
-  let base: string = path.join(str.view(struct.borrow(places, field=pictures)), text.concat(film, "-look"))
-  let seconds: u64 = match film_of.load(str.view(film_of.within(str.view(films), film, ".json"))) { some(v) => v.seconds, none => 15 }
+  let base: string = path.join(str.view(struct.borrow(places, field=pictures)), text.concat(chosen, "-look"))
+  let seconds: u64 = match film_of.load(str.view(film_of.within(str.view(films), chosen, ".json"))) { some(v) => v.seconds, none => 15 }
   let rate: string = text.concat("fps=6/", str.view(string.from_int(cast.sat(seconds))))
-  match proc.check([places_of.setting(places, "ffmpeg"), "-nostdin", "-y", "-loglevel", "error", "-i", film_of.within(str.view(films), film, ".mp4"),
+  match proc.check([places_of.setting(places, "ffmpeg"), "-nostdin", "-y", "-loglevel", "error", "-i", film_of.within(str.view(films), chosen, ".mp4"),
       "-vf", text.concat(str.view(rate), ",scale=640:-2"), "-frames:v", "6", text.concat(str.view(base), "%d.png")]) {
     ok(_) => {}, err(_) => { say(app, "The film could not be read")
       return () } }
   struct.set(state, array.new(), field=pictures)
+  set_role(app, state, 0)
   var i: u64 = 1
   loop {
     if i > 6 { break }
@@ -155,12 +195,12 @@ fn attach_film(app: ref<desk.Session>, state: ref<State>, places: ref<places_of.
     if places_of.there(str.view(file)) { array.push(struct.borrow(state, field=pictures), file) }
     i += 1
   }
-  show_pictures(app, state)
+  show_pictures(app, state, film)
   say(app, "Six pictures of the film are here. Take its prompt from Films, then press Compare.")
 }
 
 /// Puts a question together and lets main.ai see that the language model is wanted.
-fn ask(app: ref<desk.Session>, state: ref<State>, button: str, seconds: u64, seed: u64) -> unit effects {alloc, net, time} {
+fn ask(app: ref<desk.Session>, state: ref<State>, film: ref<film_of.Film>, button: str, seed: u64) -> unit effects {alloc, net, time} {
   if str.len(str.view(struct.borrow(state, field=question))) > 0 { say(app, "An answer is being written; wait for it or press Stop")
     return () }
   let typed: string = text.trim(str.view(struct.borrow(state, field=typed)))
@@ -175,9 +215,12 @@ fn ask(app: ref<desk.Session>, state: ref<State>, button: str, seconds: u64, see
     return () }
   let talking: bool = button == "lab_describe" or button == "lab_compare" or (button == "lab_send" and state.talk)
   let fills: bool = not talking and (button != "lab_send" or state.task == 0)
+  let seconds: u64 = film.seconds
+  let names: string = if as_references(state) { film_of.told(str.view(film_of.with_pictures(film, struct.borrow(state, field=pictures))), count) } else { string.new() }
   var system: string = lab.talk_system()
-  if fills { system = lab.film_system(seconds, count) }
+  if fills { system = lab.film_system(seconds, count, str.view(names)) }
   else { if not talking { system = if state.task == 1 { lab.ideas_system() } else { lab.story_system(seconds) } } }
+  if not fills and str.len(str.view(names)) > 0 and button != "lab_describe" and button != "lab_compare" { string.append(system, str.view(lab.references_told(str.view(names)))) }
   var turns: array<lab.Turn> = array.new()
   let held: ref<array<lab.Turn>> = struct.borrow(state, field=turns)
   // The last twelve turns are enough of a talk to remember.
@@ -313,12 +356,12 @@ pub fn ended(app: ref<desk.Session>, state: ref<State>, fine: bool) -> unit effe
 }
 
 /// A press on this page. `film` is the film chosen on the page Films.
-pub fn action(app: ref<desk.Session>, state: ref<State>, places: ref<places_of.Places>, id: str, film: str, seconds: u64, seed: u64) -> unit
+pub fn action(app: ref<desk.Session>, state: ref<State>, places: ref<places_of.Places>, id: str, chosen: str, film: ref<film_of.Film>, seed: u64) -> unit
     effects {alloc, fs.meta, fs.read, fs.write, net, process, time} {
-  if id == "lab_attach" or id == "lab_preview" { let sent: result<unit, string> = desk.dialog(app, "lab_picture", "open", "Choose a picture", "", "") }
+  if id == "lab_attach" or id == "lab_preview" { let sent: result<unit, string> = desk.dialog_multiple(app, "lab_picture", "Choose pictures", "") }
   if id == "lab_clear" { struct.set(state, array.new(), field=pictures)
-    show_pictures(app, state) }
-  if id == "lab_film" { attach_film(app, state, places, film) }
+    show_pictures(app, state, film) }
+  if id == "lab_film" { attach_film(app, state, places, film, chosen) }
   if id == "lab_new" {
     if busy(state) { say(app, "An answer is being written; press Stop first") }
     else { struct.set(state, array.new(), field=turns)
@@ -338,7 +381,7 @@ pub fn action(app: ref<desk.Session>, state: ref<State>, places: ref<places_of.P
   let asks: bool = id == "lab_send" or id == "lab_write" or id == "lab_expand" or id == "lab_shorten" or id == "lab_cinematic" or id == "lab_describe" or id == "lab_compare"
   if asks {
     let before: bool = busy(state)
-    ask(app, state, id, seconds, seed)
+    ask(app, state, film, id, seed)
     if busy(state) and not before {
       keep(state, places)
       let running: bool = str.len(str.view(struct.borrow(state, field=folder))) > 0
