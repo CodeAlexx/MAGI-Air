@@ -483,7 +483,7 @@ fn show_progress(app: ref<desk.Session>, folder: str, kind: str) -> unit effects
         }
         let total: u64 = film.steps * 40
         let at: u64 = done * 40 + layer
-        let left: u64 = (if total > at { total - at } else { 0 }) * each / 40 + 100
+        let left: u64 = (if total > at { total - at } else { 0 }) * each / 40 + 30
         let now: u64 = if done < film.steps { done + 1 } else { film.steps }
         line = text.concat("Drawing, step ", str.view(digits(now)))
         string.append(line, " of ")
@@ -557,7 +557,9 @@ fn plan(places: ref<places_of.Places>, folder: str, program: str) -> proc.Plan e
   array.push(argv, string.copy(program))
   array.push(argv, "--job")
   array.push(argv, string.copy(folder))
-  proc.with_env(surrounded(places, proc.plan_in(argv, folder, folder)), "AIR_INTEL_ATTENTION_8BIT", if eight { "1" } else { "" })
+  let wish: str = if eight { "1" } else { "" }
+  let calm: proc.Plan = proc.with_env(surrounded(places, proc.plan_in(argv, folder, folder)), "AIR_INTEL_ATTENTION_8BIT", wish)
+  proc.with_env(calm, "AIR_INTEL_PRODUCTS_8BIT", wish)
 }
 
 // The language model of the Prompt Lab. It closes five minutes after the last question, or at once when a film is ordered.

@@ -206,17 +206,17 @@ pub fn cells(film: ref<Film>) -> u64 effects {alloc} {
 /// The longest film drawn on this card so far was 30 s at 896 x 512.
 pub fn most_cells() -> u64 effects {} { 171000 }
 
-/// Seconds for one step, fitted to films measured on an Arc Pro B70 (5 s, 15 s and 30 s). Films made at once share the reading.
+/// Seconds for one step, fitted to an Arc Pro B70 with the 4-bit model (5, 10, 15, 20 and 30 s). Films made at once share the reading.
 pub fn step_seconds(film: ref<Film>) -> u64 effects {alloc} {
   let n: f64 = cast.float(cells(film))
   let many: f64 = cast.float(copies(film))
-  let whole: f64 = 26.0 + many * (0.00079 * n + 0.00000001714 * n * n)
-  let drawn: f64 = if eight_bits(film) or film.seconds < 15 { whole } else { whole * 1.2 }
+  let whole: f64 = 6.7 + many * (0.00052 * n + 0.0000000072 * n * n)
+  let drawn: f64 = if eight_bits(film) { whole } else { whole * 1.25 }
   // Below this the time goes into reading the model's layers, however small the film is.
-  cast.sat(if drawn < 58.0 { 58.0 } else { drawn })
+  cast.sat(if drawn < 35.0 { 35.0 } else { drawn })
 }
 
-pub fn estimate(film: ref<Film>) -> u64 effects {alloc} { step_seconds(film) * film.steps + 100 + 40 * copies(film) }
+pub fn estimate(film: ref<Film>) -> u64 effects {alloc} { step_seconds(film) * film.steps + 60 + 20 * copies(film) }
 
 /// A length of time as a person says it.
 pub fn spoken(seconds: u64) -> string effects {alloc} {

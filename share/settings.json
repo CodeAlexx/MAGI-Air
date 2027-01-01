@@ -1,5 +1,5 @@
 {
-  "engine": "C:/MAGI-Air/engine/magi-engine.exe",
+  "engine": "C:/MAGI-Air/engine/magi-20270101/magi-engine.exe",
   "encoder": "E:/Models/MAGI-2-rest/Qwen3.5-27B-int8/text_encoders/qwen3.5_27b_int8_convrot.safetensors",
   "encoder_eyes": "E:/Models/MAGI-2-rest/Qwen3.5-27B-int8/vision-bf16.safetensors",
   "tokenizer": "E:/Models/MAGI-2-rest/Qwen3.5-27B-int8/air-tokenizer",
@@ -25,8 +25,8 @@
     "{minutes}",
     "--"
   ],
-  "refiner": "C:/MAGI-Air/engine/magi-refiner.exe",
-  "refiner_words": "C:/MAGI-Air/engine/magi-refiner-words.exe",
+  "refiner": "C:/MAGI-Air/engine/magi-20270101/magi-refiner.exe",
+  "refiner_words": "C:/MAGI-Air/engine/magi-20270101/magi-refiner-words.exe",
   "refiner_model": "E:/Models/MAGI-2-preview-refiner/magi2_refiner_int8_convrot.safetensors",
   "refiner_lora": "E:/Models/MAGI-2-refiner-1step/refiner-1step.safetensors",
   "writer": "C:/MAGI-Air/engine/magi-writer.exe",
