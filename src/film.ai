@@ -27,7 +27,7 @@ pub fn most_clips() -> u64 effects {} { 10 }
 
 pub fn fresh() -> Film effects {alloc} {
   Film {id: string.new(), scene: string.new(), events: string.new(), sounds: string.new(), picture: string.new(),
-    width: 960, height: 480, seconds: 15, steps: 6, seed: 42, random: true, lora: true, attention: 0, louder: true, remark: string.new(), references: string.new(), star: false, fast: false, together: 1, voices: true}
+    width: 960, height: 480, seconds: 15, steps: 6, seed: 42, random: true, lora: true, attention: 1, louder: true, remark: string.new(), references: string.new(), star: false, fast: false, together: 1, voices: true}
 }
 
 fn among(ending: str, all: str) -> bool effects {alloc} { str.len(ending) > 1 and text.contains(all, str.view(text.concat(ending, "."))) }
@@ -206,14 +206,14 @@ pub fn cells(film: ref<Film>) -> u64 effects {alloc} {
 /// The longest film drawn on this card so far was 30 s at 896 x 512.
 pub fn most_cells() -> u64 effects {} { 171000 }
 
-/// Seconds for one step, fitted to an Arc Pro B70 with the 4-bit model (5, 10, 15, 20 and 30 s). Films made at once share the reading.
+/// Seconds for one step, fitted to an Arc Pro B70 with the 3.4-bit model (5, 10, 15, 20 and 30 s). Films made at once share the reading.
 pub fn step_seconds(film: ref<Film>) -> u64 effects {alloc} {
   let n: f64 = cast.float(cells(film))
   let many: f64 = cast.float(copies(film))
   let whole: f64 = 6.7 + many * (0.00052 * n + 0.0000000072 * n * n)
   let drawn: f64 = if eight_bits(film) { whole } else { whole * 1.25 }
   // Below this the time goes into reading the model's layers, however small the film is.
-  cast.sat(if drawn < 35.0 { 35.0 } else { drawn })
+  cast.sat(if drawn < 25.0 { 25.0 } else { drawn })
 }
 
 pub fn estimate(film: ref<Film>) -> u64 effects {alloc} { step_seconds(film) * film.steps + 60 + 20 * copies(film) }
