@@ -39,7 +39,7 @@ larger than any film drawn on this card so far.
 
 ## MAGI refiner
 
-Draws a finished film anew at about 1080p with 25 pictures a second; the original and its sound stay. About 10 minutes for 5 seconds of film, 35 for 15.
+Draws a finished film anew at about 1080p with 25 pictures a second; the original and its sound stay. About 2 minutes for 5 seconds of film, 4 for 15.
 It draws cleanly only at a few sizes, so the program picks one and gives the film its own shape back. It also puts back the little brightness the refiner takes away, measured against the original.
 
 ## Prompt Lab
@@ -59,4 +59,4 @@ The language model and the films share the graphics card, so they wait for each 
 - `data/`: the list of films to be made, with a log for each stage, and the last settings of the window.
 - `share/settings.json`: where the model files are. `turn` is a program that waits until the graphics card is free; without it films start at once.
 - `src/`: the source. `build.cmd` makes the window, `build-gpu.cmd SOURCE NAME` a program that uses the card, `install.py` puts the window in place. `AIR` is a link to an AIR checkout. `src/tests/drive.py` works the window for tests.
-- `engine/`: the program that draws (AIR, `models/magi2`), the upscaler (`models/kandinsky6`), ffmpeg.
+- `engine/`: the programs that draw and refine (AIR, `models/magi2`, each version in a folder of its own), the upscaler (`models/kandinsky6`), ffmpeg.

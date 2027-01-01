@@ -333,18 +333,18 @@ fn refine(places: ref<places_of.Places>, folder: str, id: str, from: str) -> res
     let _ = try stage(folder, "read", [string.copy(str.view(engine)), "read", given, digits(w), digits(h), places_of.setting(places, "picture_encoder"), string.copy(str.view(read))])
   }
   let words: string = path.join(folder, "text.safetensors")
-  let against: string = path.join(folder, "against.safetensors")
-  if not places_of.there(str.view(words)) or not places_of.there(str.view(against)) {
+  if not places_of.there(str.view(words)) {
     let caption: string = path.join(folder, "caption.txt")
     var film: film_of.Film = match film_of.load(str.view(film_of.within(str.view(films), from, ".json"))) { some(v) => v, none => film_of.fresh() }
     if not film_of.save(str.view(caption), str.view(form.caption(film))) { return result.err(string.copy("the job folder cannot be written")) }
     let _ = try stage(folder, "text", [places_of.setting(places, "refiner_words"), places_of.setting(places, "encoder"), places_of.setting(places, "tokenizer"), caption,
-      string.copy(str.view(words)), string.copy(str.view(against))])
+      string.copy(str.view(words))])
   }
   let fine: string = path.join(folder, "refined.safetensors")
+  // "-" stands for the features of a negative prompt, which one step without guidance does not need.
   if not places_of.there(str.view(fine)) {
     match stage(folder, "refine", [places_of.setting(places, "refiner"), places_of.setting(places, "refiner_model"), string.copy(str.view(read)),
-        digits(large_h), digits(large_w), "42", string.copy(str.view(words)), string.copy(str.view(against)), string.copy(str.view(fine)),
+        digits(large_h), digits(large_w), "42", string.copy(str.view(words)), "-", string.copy(str.view(fine)),
         "lora", places_of.setting(places, "refiner_lora")]) {
       ok(_) => {},
       err(problem) => { return if text.contains(str.view(problem), "stopped as asked") { result.ok(false) } else { result.err(problem) } },
@@ -395,7 +395,6 @@ fn refine(places: ref<places_of.Places>, folder: str, id: str, from: str) -> res
   try thumbnail(places, folder, id)
   let gone1: result<unit, fs.error> = files.remove(str.view(read))
   let gone2: result<unit, fs.error> = files.remove(str.view(words))
-  let gone3: result<unit, fs.error> = files.remove(str.view(against))
   let gone4: result<unit, fs.error> = files.remove(str.view(fine))
   keep(places, id, from, "MAGI refiner, 25 pictures a second")
 }
