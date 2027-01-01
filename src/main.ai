@@ -453,7 +453,7 @@ fn show_progress(app: ref<desk.Session>, folder: str, kind: str) -> unit effects
       string.append(line, str.view(digits(if done < all { done + 1 } else { all })))
       string.append(line, " of ")
       string.append(line, str.view(digits(all)))
-      string.append(line, "  ·  about a minute each")
+      string.append(line, "  ·  about half a minute each")
       part = 0.05 + 0.85 * real(done) / real(all)
     }
     if places_of.there(str.view(path.join(folder, "refined.safetensors.stop"))) { string.append(line, "  ·  stops after this part") }
