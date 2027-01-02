@@ -6,6 +6,7 @@ import std.files as files
 import std.math as math
 import std.path as path
 import std.process as proc
+import std.tasks as tasks
 import std.text as text
 import "film.ai" as film_of
 import "form.ai" as form
@@ -22,9 +23,14 @@ fn last_line(log: str) -> string effects {alloc, fs.meta, fs.read} {
   string.copy(str.view(array.borrow(rows, array.len(rows) - 1)))
 }
 
-// One stage: its name for the window, its program, its log. The error carries the program's own last words.
-fn stage(folder: str, name: str, argv: array<string> own) -> result<unit, string> effects {alloc, fs.meta, fs.read, fs.write, process} {
-  note(folder, "stage", name)
+// One program of a job, with its log in the job's folder. The error carries the program's own last words.
+type Step = struct { argv: array<string>, folder: string, name: string }
+
+fn carry_out(given: Step own) -> result<unit, string> effects {alloc, fs.meta, fs.read, process} {
+  var step: Step = given
+  let argv: array<string> = ref.swap(struct.borrow(step, field=argv), array.new())
+  let folder: str = str.view(struct.borrow(step, field=folder))
+  let name: str = str.view(struct.borrow(step, field=name))
   let log: string = path.join(folder, text.concat(name, ".log"))
   match proc.run(argv, folder, str.view(log), false) {
     ok(status) => {
@@ -33,6 +39,107 @@ fn stage(folder: str, name: str, argv: array<string> own) -> result<unit, string
     },
     err(_) => result.err(text.concat(name, ": the program could not be started")),
   }
+}
+
+// One stage: its name is noted for the window.
+fn stage(folder: str, name: str, argv: array<string> own) -> result<unit, string> effects {alloc, fs.meta, fs.read, fs.write, process} {
+  note(folder, "stage", name)
+  carry_out(Step {argv: argv, folder: string.copy(folder), name: string.copy(name)})
+}
+
+// The steps a film has behind it, as the engine's log tells.
+fn steps_done(log: str) -> u64 effects {alloc, fs.meta, fs.read} {
+  let end: string = proc.tail(log, 8000)
+  var parts: array<string> = text.split(str.view(end), "\nstep ")
+  if array.len(parts) < 2 { return 0 }
+  var words: array<string> = text.split(str.view(array.borrow(parts, array.len(parts) - 1)), " ")
+  match text.parse_u64(str.view(array.borrow(words, 0))) { some(v) => v, none => 0 }
+}
+
+fn forget(file: str) -> unit effects {fs.write} {
+  let gone: result<unit, fs.error> = files.remove(file)
+}
+
+// The words, the drawing and the first film's finish. Each of them loads for seconds before it can begin, so the next one starts while the one before it
+// still works, and waits: the engine goes on when the file named behind `wait` is there, and ends when it is there with `.no`. True: raw.mp4 is the first
+// film; false: it is still to be finished (or the drawing was stopped, which its log tells).
+fn read_and_draw(folder: str, ask: array<string> own, draw: array<string> own, finish: array<string> own, steps: u64) -> result<bool, string>
+    effects {alloc, fs.meta, fs.read, fs.write, process, thread} {
+  let words: string = path.join(folder, "words-there")
+  let drawn: string = path.join(folder, "drawn")
+  let log: string = path.join(folder, "draw.log")
+  var question: array<string> = ask
+  let reads: bool = array.len(question) > 0
+  var first: array<string> = draw
+  var plain: array<string> = array.new()
+  add_all(plain, first)
+  var finish_of: array<string> = finish
+  let finishes: bool = array.len(finish_of) > 0
+  forget(str.view(log))
+  if reads {
+    forget(str.view(words))
+    forget(str.view(text.concat(str.view(words), ".no")))
+    forget(str.view(text.concat(str.view(words), ".open")))
+    forget(str.view(text.concat(str.view(array.borrow(question, array.len(question) - 1)), ".ids")))
+    array.push(first, "wait")
+    array.push(first, string.copy(str.view(words)))
+  }
+  forget(str.view(drawn))
+  forget(str.view(text.concat(str.view(drawn), ".no")))
+  forget(str.view(text.concat(str.view(drawn), ".free")))
+  var failed: bool = false
+  var problem: string = string.new()
+  var ready: bool = false
+  task.scope {
+    var drawing: array<task<result<unit, string>>> = array.new()
+    var ending: array<task<result<unit, string>>> = array.new()
+    array.push(drawing, task.spawn(Step {argv: first, folder: string.copy(folder), name: string.copy("draw")}, fn=carry_out))
+    if reads {
+      // The drawing first measures how much memory is free.
+      loop {
+        if places_of.there(str.view(text.concat(str.view(words), ".open"))) { break }
+        match task.wait_any(drawing, 10) { some(_) => { break }, none => {} }
+      }
+      match stage(folder, "text", question) { ok(_) => {}, err(p) => { failed = true
+        string.append(problem, str.view(p)) } }
+      note(folder, if failed { "words-there.no" } else { "words-there" }, "")
+    }
+    let asked: bool = not failed
+    if asked { note(folder, "stage", "draw") }
+    var told: bool = false
+    loop {
+      match task.wait_any(drawing, 100) { some(_) => { break }, none => {} }
+      if not finishes or told { continue }
+      let done: u64 = steps_done(str.view(log))
+      if done > 0 and done + 1 >= steps and array.len(ending) == 0 {
+        var argv: array<string> = array.new()
+        add_all(argv, finish_of)
+        array.push(argv, "wait")
+        array.push(argv, string.copy(str.view(drawn)))
+        array.push(ending, task.spawn(Step {argv: argv, folder: string.copy(folder), name: string.copy("finish")}, fn=carry_out))
+      }
+      if done >= steps {
+        note(folder, "drawn", "")
+        told = true
+      }
+    }
+    match tasks.join_index<result<unit, string>>(drawing, 0) { ok(_) => {}, err(p) => { if asked { failed = true
+        string.append(problem, str.view(p)) } } }
+    let whole: bool = not failed and steps_done(str.view(log)) >= steps
+    if array.len(ending) > 0 {
+      if whole {
+        note(folder, "stage", "finish")
+        note(folder, "drawn", "")
+        note(folder, "drawn.free", "")
+      } else { note(folder, "drawn.no", "") }
+      match tasks.join_index<result<unit, string>>(ending, 0) { ok(_) => { ready = whole }, err(_) => {} }
+    }
+    // Not even one step: perhaps there was no room beside the program that read the words, so once more on its own.
+    if reads and asked and failed and steps_done(str.view(log)) == 0 {
+      match stage(folder, "draw", plain) { ok(_) => { failed = false }, err(_) => {} }
+    }
+  }
+  if failed { result.err(problem) } else { result.ok(ready) }
 }
 
 // How much louder the sound may become: up to a peak of -3 dB, at most 12 dB.
@@ -54,7 +161,7 @@ fn add_all(to: ref<array<string>>, more: ref<array<string>>) -> unit effects {al
   }
 }
 
-fn make(places: ref<places_of.Places>, folder: str) -> result<bool, string> effects {alloc, fs.meta, fs.read, fs.write, process} {
+fn make(places: ref<places_of.Places>, folder: str) -> result<bool, string> effects {alloc, fs.meta, fs.read, fs.write, process, thread} {
   var film: film_of.Film = match film_of.load(str.view(path.join(folder, "film.json"))) { some(v) => v, none => { return result.err(string.copy("the job cannot be read")) } }
   let engine: string = places_of.setting(places, "engine")
   let ffmpeg: string = places_of.setting(places, "ffmpeg")
@@ -110,14 +217,17 @@ fn make(places: ref<places_of.Places>, folder: str) -> result<bool, string> effe
     array.push(items, png)
   }
   let words: string = path.join(folder, "text.safetensors")
+  var ask: array<string> = array.new()
   if not places_of.there(str.view(words)) {
-    var ask: array<string> = [string.copy(str.view(engine)), "text", places_of.setting(places, "encoder"), places_of.setting(places, "tokenizer"), caption, string.copy(str.view(words))]
+    ask = [string.copy(str.view(engine)), "text", places_of.setting(places, "encoder"), places_of.setting(places, "tokenizer"), caption, string.copy(str.view(words))]
     if array.len(items) > 0 {
+      // What is shown is looked at after the words are read, and the drawing needs both.
       array.push(ask, "refs")
       array.push(ask, places_of.setting(places, "encoder_eyes"))
       add_all(ask, items)
+      let _ = try stage(folder, "text", ask)
+      ask = array.new()
     }
-    let _ = try stage(folder, "text", ask)
   }
   if array.len(items) > 0 and not places_of.there(str.view(shown)) {
     var look: array<string> = [string.copy(str.view(engine)), "refs", places_of.setting(places, "picture_encoder"), string.copy(str.view(shown)),
@@ -153,14 +263,20 @@ fn make(places: ref<places_of.Places>, folder: str) -> result<bool, string> effe
     array.push(draw, "25")
   }
   if places_of.there(str.view(path.join(folder, "film.stop"))) { return result.ok(false) }
-  try stage(folder, "draw", draw)
+  // The first film's finish gets ready during the last step.
+  var ending: array<string> = array.new()
+  if not places_of.there(str.view(film_of.within(str.view(struct.borrow(places, field=films)), str.view(id), ".json"))) {
+    ending = finishing(places, str.view(text.concat(str.view(prefix), "-1.safetensors")), str.view(path.join(folder, "raw.mp4")))
+  }
+  var ready: bool = try read_and_draw(folder, ask, draw, ending, film.steps)
   if text.contains(str.view(proc.tail(str.view(path.join(folder, "draw.log")), 400)), "stopped after step") { return result.ok(false) }
   c = 0
   loop {
     if c == copies { break }
     let name: string = if c == 0 { string.copy(str.view(id)) } else { text.concat(text.concat(str.view(id), "-"), str.view(digits(c + 1))) }
     let state: string = text.concat(text.concat(text.concat(str.view(prefix), "-"), str.view(digits(c + 1))), ".safetensors")
-    try finished(places, folder, film, str.view(name), str.view(state), film.seed + c)
+    try finished(places, folder, film, str.view(name), str.view(state), film.seed + c, ready)
+    ready = false
     c += 1
   }
   // Only the finished films stay; these are large and can be made again from the settings.
@@ -174,17 +290,20 @@ fn make(places: ref<places_of.Places>, folder: str) -> result<bool, string> effe
   result.ok(true)
 }
 
-// One drawn film with its sound, picture and settings among the finished ones. A film that is there already is not made again.
-fn finished(places: ref<places_of.Places>, folder: str, wish: ref<film_of.Film>, id: str, state: str, seed: u64) -> result<unit, string>
+fn finishing(places: ref<places_of.Places>, state: str, raw: str) -> array<string> effects {alloc} {
+  [places_of.setting(places, "engine"), "finish", string.copy(state), places_of.setting(places, "picture_decoder"), places_of.setting(places, "sound_decoder"),
+    places_of.setting(places, "sound_numbers"), string.copy(raw)]
+}
+
+// One drawn film with its sound, picture and settings among the finished ones. A film that is there already is not made again. `ready`: raw.mp4 is made.
+fn finished(places: ref<places_of.Places>, folder: str, wish: ref<film_of.Film>, id: str, state: str, seed: u64, ready: bool) -> result<unit, string>
     effects {alloc, fs.meta, fs.read, fs.write, process} {
   let films: string = string.copy(str.view(struct.borrow(places, field=films)))
   let settings: string = film_of.within(str.view(films), id, ".json")
   if places_of.there(str.view(settings)) { return result.ok(()) }
-  let engine: string = places_of.setting(places, "engine")
   let ffmpeg: string = places_of.setting(places, "ffmpeg")
   let raw: string = path.join(folder, "raw.mp4")
-  try stage(folder, "finish", [engine, "finish", string.copy(state), places_of.setting(places, "picture_decoder"), places_of.setting(places, "sound_decoder"),
-    places_of.setting(places, "sound_numbers"), string.copy(str.view(raw))])
+  if not ready { let _ = try stage(folder, "finish", finishing(places, state, str.view(raw))) }
   let movie: string = film_of.within(str.view(films), id, ".mp4")
   var up: f64 = 0.0
   // A film that goes on keeps the loudness of the one before.
@@ -429,7 +548,7 @@ fn joined(places: ref<places_of.Places>, folder: str, id: str, one: str, two: st
   keep(places, id, one, "Joined")
 }
 
-fn work(places: ref<places_of.Places>, folder: str) -> result<bool, string> effects {alloc, fs.meta, fs.read, fs.write, process} {
+fn work(places: ref<places_of.Places>, folder: str) -> result<bool, string> effects {alloc, fs.meta, fs.read, fs.write, process, thread} {
   let id: string = path.basename(folder)
   match files.read_text(str.view(path.join(folder, "upscale"))) {
     ok(from) => { return upscale(places, folder, str.view(id), str.view(text.trim(str.view(from)))) }, err(_) => {},
@@ -447,7 +566,7 @@ fn work(places: ref<places_of.Places>, folder: str) -> result<bool, string> effe
   make(places, folder)
 }
 
-pub fn run(folder: str) -> i32 effects {alloc, env, fs.meta, fs.read, fs.write, process} {
+pub fn run(folder: str) -> i32 effects {alloc, env, fs.meta, fs.read, fs.write, process, thread} {
   var places: places_of.Places = match places_of.open() {
     ok(v) => v, err(problem) => {
       note(folder, "state", str.view(text.concat("failed ", str.view(problem))))
